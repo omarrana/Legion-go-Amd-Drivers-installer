@@ -581,6 +581,15 @@ $Settings=@(
     @('','PP_UserVariBrightLevel','DWord',3),
     @('','Dal_UserVariBrightLevel','DWord',3)
 )
+# Legion Go (Z1/Z1 Extreme) display values, taken from Lenovo's own driver (resolution list etc.) - missing in AMD's generic driver.
+$Go1Settings=@(
+    @('','DALNonStandardModesBCD5','Binary',[byte[]](0x07,0x20,0x12,0x80,0x00,0x00,0x00,0x00,0x08,0x00,0x12,0x80,0x00,0x00,0x00,0x00,0x09,0x00,0x16,0x00,0x00,0x00,0x00,0x00,0x10,0x00,0x16,0x00,0x00,0x00,0x00,0x00,0x10,0x80,0x19,0x20,0x00,0x00,0x00,0x00,0x12,0x00,0x19,0x20,0x00,0x00,0x00,0x00,0x14,0x40,0x25,0x60,0x00,0x00,0x00,0x00)),
+    @('','DALRestrictedModesBCD5','Binary',[byte[]](0x16,0x00,0x12,0x00,0x00,0x00,0x00,0x00,0x12,0x80,0x10,0x24,0x00,0x00,0x00,0x00)),
+    @('','DALRULE_ALLOWMONITORRANGELIMITMODESCRT','DWord',0),
+    @('','DalFeatureEnablePsrSU','DWord',0),
+    @('','Dal_UserVariBrightLevel','DWord',2),
+    @('','PP_UserVariBrightLevel','DWord',2)
+)
 function Say([string]$Message,[string]$Color='Gray'){Write-Host $Message -ForegroundColor $Color}
 function Sha([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToUpperInvariant()}
 
@@ -747,9 +756,12 @@ function Apply-Go2Fixes([string]$Id){
     }else{
         throw 'The installed DAT contains only one of the two Go 2 records. Manual review needed; nothing was changed.'
     }
-    if($Device -ne 'Go2'){Say '[SKIP] Go 2 registry settings are not used for this device.' 'Yellow';return}
+    $list=$null
+    if($Device -eq 'Go2'){$list=$Settings}
+    elseif($Id -match '(?i)SUBSYS_381217AA'){$list=$Go1Settings;Say 'Legion Go (SUBSYS 3812) detected: applying Lenovo display values (resolution list).' 'Cyan'}
+    if($null -eq $list){Say '[SKIP] No extra registry settings are known for this device.' 'Yellow';return}
     $added=New-Object System.Collections.Generic.List[string]
-    foreach($s in $Settings){
+    foreach($s in $list){
         $sub=[string]$s[0];$name=[string]$s[1];$kind=[string]$s[2];$val=$s[3]
         $k=$key;if($sub -ne ''){$k=$key+'\'+$sub;if(-not(Test-Path -LiteralPath $k)){New-Item -Path $k -Force|Out-Null}}
         $exists=$null -ne (Get-ItemProperty -LiteralPath $k -Name $name -ErrorAction SilentlyContinue)
@@ -760,7 +772,7 @@ function Apply-Go2Fixes([string]$Id){
         $prev=@();if(Test-Path -LiteralPath $stateFile){$prev=@(Get-Content -LiteralPath $stateFile)}
         [IO.File]::WriteAllLines($stateFile,[string[]]@($prev+$added.ToArray()|Select-Object -Unique))
     }
-    Say ("[OK] {0} registry values written ({1} new)." -f $Settings.Count,$added.Count) 'Green'
+    Say ("[OK] {0} registry values written ({1} new)." -f $list.Count,$added.Count) 'Green'
 }
 function Undo-Go2Fixes([string]$Id){
     $b=Get-Bound $Id
