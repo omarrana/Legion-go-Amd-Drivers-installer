@@ -19,19 +19,26 @@ The device is auto-detected (BIOS model + AMD GPU ID) and can be changed manuall
 
 ## What it does
 
-1. Verifies the AMD digital signature of the installer **you** downloaded from amd.com.
+1. Verifies the AMD digital signature of the installer you selected.
 2. Unpacks it and force-installs the matching driver entry on your GPU.
 3. Adds your GPU's DEV/REV to `amdgcf.dat` (backup is kept, `Revert` restores it).
 4. Optionally installs AMD Software (Adrenalin).
 5. Restart Windows.
 
-No AMD files are included in this repository - you supply the installer.
+No AMD files are included in this repository.
 
 ## Use
 
-1. Download the official `whql-amd-software-adrenalin-edition-*.exe` from amd.com.
-2. Get `LegionGo2-Installer.exe` from [Releases](../../releases), or build it (below).
-3. Run it (needs administrator), pick the installer, press **Install**, restart.
+1. Get `LegionGo2-Installer.exe` from [Releases](../../releases), or build it (below).
+2. Run it (needs administrator). Use **Browse** to select an installer you downloaded, or
+   **AMD releases** to choose and save one of up to five recent full Windows 11 installers.
+3. Press **Install**, then restart.
+
+The release list comes from AMD's RX 9070 XT current and previous driver pages, not an
+AMD API or a handheld compatibility list. A listed release is not guaranteed to support
+your device. Downloads come from AMD, are checked for a valid Windows signature and an
+AMD signer, and do not overwrite existing files. The installer checks the signature again
+before extraction. If AMD changes its pages or a download fails, use **Browse** instead.
 
 Logs: `C:\ProgramData\LegionGo2-ForceBind\last-run.log`
 

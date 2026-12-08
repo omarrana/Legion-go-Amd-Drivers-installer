@@ -286,7 +286,7 @@ namespace LegionGo2Installer
         Panel header;
         Chip chip;
         TextBox txtPath;
-        Button btnBrowse, btnRun, btnCancel, btnLog, btnDonate;
+        Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Label lblHint, lblModeInfo, lblStep, lblTime, lblDevHint, lblDevCap;
         RadioButton rbFull, rbSoft, rbPatch, rbRevert;
         CheckBox chkSoft, chkForce;
@@ -448,7 +448,7 @@ namespace LegionGo2Installer
             TableLayoutPanel src = MakeGrid();
             src.ColumnCount = 2;
             src.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            src.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116f));
+            src.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230f));
             src.RowCount = 3;
             src.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
             src.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
@@ -469,9 +469,17 @@ namespace LegionGo2Installer
 
             btnBrowse = MakeButton("Browse...", UI.Btn2, UI.Btn2Hover, 106);
             btnBrowse.Height = 34;
-            btnBrowse.Anchor = AnchorStyles.Right;
             btnBrowse.Margin = new Padding(0);
-            src.Controls.Add(btnBrowse, 1, 1);
+            btnReleases = MakeButton("AMD releases", UI.Btn2, UI.Btn2Hover, 115);
+            btnReleases.Height = 34;
+            btnReleases.Margin = new Padding(8, 0, 0, 0);
+            FlowLayoutPanel sourceButtons = new FlowLayoutPanel();
+            sourceButtons.Dock = DockStyle.Fill;
+            sourceButtons.Margin = new Padding(0);
+            sourceButtons.WrapContents = false;
+            sourceButtons.Controls.Add(btnBrowse);
+            sourceButtons.Controls.Add(btnReleases);
+            src.Controls.Add(sourceButtons, 1, 1);
 
             lblHint = MakeLabel("", new Font("Segoe UI", 9f), UI.Muted);
             src.Controls.Add(lblHint, 0, 2);
@@ -698,6 +706,12 @@ namespace LegionGo2Installer
         void WireEvents()
         {
             btnBrowse.Click += delegate { BrowseForInstaller(); };
+            btnReleases.Click += delegate
+            {
+                using (AmdReleasePicker picker = new AmdReleasePicker())
+                    if (picker.ShowDialog(this) == DialogResult.OK)
+                        txtPath.Text = picker.DownloadedFile;
+            };
             btnRun.Click += delegate { StartRun(); };
             btnCancel.Click += delegate { CancelRun(); };
             btnLog.Click += delegate { OpenLog(); };
@@ -834,7 +848,7 @@ namespace LegionGo2Installer
             string p = txtPath.Text.Trim().Trim('"');
             if (p.Length == 0)
             {
-                lblHint.Text = "Select the AMD installer (.exe) first.";
+                lblHint.Text = "Select the AMD installer (.exe) first or use the AMD Releases button to download it.";
                 lblHint.ForeColor = strict ? UI.Bad : UI.Muted;
                 return false;
             }
@@ -950,6 +964,7 @@ namespace LegionGo2Installer
             chkSoft.Enabled = idle && m == Mode.Full;
             chkForce.Enabled = idle && m == Mode.Full;
             btnBrowse.Enabled = idle && NeedsInstaller();
+            btnReleases.Enabled = idle && NeedsInstaller();
             txtPath.ReadOnly = !(idle && NeedsInstaller());
             txtPath.ForeColor = (idle && NeedsInstaller()) ? UI.Fg : UI.Muted;
 

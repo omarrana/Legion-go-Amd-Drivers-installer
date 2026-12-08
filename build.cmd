@@ -13,7 +13,7 @@ echo Building LegionGo2-Installer.exe ...
   /win32manifest:app.manifest /win32icon:app.ico ^
   /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 ^
   /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll ^
-  Program.cs
+  Program.cs AmdReleasePicker.cs
 if errorlevel 1 (
   echo.
   echo BUILD FAILED - copy the messages above and send them to me.

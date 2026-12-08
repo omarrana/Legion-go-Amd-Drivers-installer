@@ -14,7 +14,7 @@ jobs:
       - name: Compile
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll Program.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll Program.cs AmdReleasePicker.cs
       - uses: actions/upload-artifact@v4
         with:
           name: LegionGo2-Installer
