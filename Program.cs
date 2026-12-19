@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Timer = System.Windows.Forms.Timer;
 using System.Windows.Forms;
 
@@ -287,6 +288,13 @@ namespace LegionGo2Installer
         Chip chip;
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
+        Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
+        Label lblDriverVersion, lblDriverUpdate, lblAppUpdate;
+        DriverUpdate driverUpdate;
+        AppUpdate appUpdate;
+        bool checkingUpdates, downloadingApp;
+        int checkedDevice = -1;
+        int driverGeneration;
         Label lblHint, lblModeInfo, lblStep, lblTime, lblDevHint, lblDevCap;
         RadioButton rbFull, rbSoft, rbPatch, rbRevert;
         CheckBox chkSoft, chkForce;
@@ -316,11 +324,11 @@ namespace LegionGo2Installer
         {
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96f, 96f);
-            Text = "Legion Go 2 Driver Installer";
+            Text = "Legion Go 2 Driver Installer  v" + AppUpdates.CurrentVersion.ToString(3);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = UI.Bg;
             ForeColor = UI.Fg;
-            ClientSize = new Size(860, 780);
+            ClientSize = new Size(860, 900);
             MinimumSize = new Size(760, 560);
             StartPosition = FormStartPosition.CenterScreen;
             DoubleBuffered = true;
@@ -387,14 +395,16 @@ namespace LegionGo2Installer
             body.Dock = DockStyle.Fill;
             body.Padding = new Padding(24, 4, 24, 4);
             body.AutoScroll = true;
-            body.AutoScrollMinSize = new Size(0, 700);
+            body.AutoScrollMinSize = new Size(0, 850);
             body.BackColor = UI.Bg;
 
             TableLayoutPanel main = MakeGrid();
             main.ColumnCount = 1;
             main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            main.RowCount = 5;
+            main.RowCount = 6;
+            main.MinimumSize = new Size(0, 850);
             main.RowStyles.Add(new RowStyle(SizeType.Absolute, 124f));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 154f));
             main.RowStyles.Add(new RowStyle(SizeType.Absolute, 130f));
             main.RowStyles.Add(new RowStyle(SizeType.Absolute, 200f));
             main.RowStyles.Add(new RowStyle(SizeType.Absolute, 60f));
@@ -437,6 +447,45 @@ namespace LegionGo2Installer
 
             cardDev.Controls.Add(dv);
             main.Controls.Add(cardDev, 0, 0);
+
+            // ----- updates card -----
+            Card updateCard = new Card();
+            updateCard.Dock = DockStyle.Fill;
+            updateCard.BackColor = UI.Card;
+            updateCard.Padding = new Padding(20, 8, 20, 8);
+            updateCard.Margin = new Padding(0, 0, 0, 12);
+
+            TableLayoutPanel updates = MakeGrid();
+            updates.ColumnCount = 2;
+            updates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            updates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 158f));
+            updates.RowCount = 3;
+            updates.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
+            updates.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
+            updates.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            lblDriverVersion = MakeLabel("Installed driver: waiting for check", new Font("Segoe UI Semibold", 9.5f), UI.Fg);
+            lblDriverVersion.AutoEllipsis = true;
+            lblDriverUpdate = MakeLabel("AMD release: waiting for check", new Font("Segoe UI", 9f), UI.Muted);
+            lblDriverUpdate.AutoEllipsis = true;
+            lblAppUpdate = MakeLabel("App v" + AppUpdates.CurrentVersion.ToString(3) + " - waiting for check", new Font("Segoe UI", 9f), UI.Muted);
+            lblAppUpdate.AutoEllipsis = true;
+            btnCheckUpdates = MakeButton("Check updates", UI.Btn2, UI.Btn2Hover, 150);
+            btnDriverUpdate = MakeButton("Download driver", UI.Btn2, UI.Btn2Hover, 150);
+            btnAppUpdate = MakeButton("Download app", UI.Btn2, UI.Btn2Hover, 150);
+            foreach (Button button in new[] { btnCheckUpdates, btnDriverUpdate, btnAppUpdate })
+            {
+                button.Height = 32;
+                button.Anchor = AnchorStyles.Right;
+                button.Margin = new Padding(0);
+            }
+            updates.Controls.Add(lblDriverVersion, 0, 0);
+            updates.Controls.Add(btnCheckUpdates, 1, 0);
+            updates.Controls.Add(lblDriverUpdate, 0, 1);
+            updates.Controls.Add(btnDriverUpdate, 1, 1);
+            updates.Controls.Add(lblAppUpdate, 0, 2);
+            updates.Controls.Add(btnAppUpdate, 1, 2);
+            updateCard.Controls.Add(updates);
+            main.Controls.Add(updateCard, 0, 1);
 
             // ----- source card -----
             cardSrc = new Card();
@@ -486,7 +535,7 @@ namespace LegionGo2Installer
             src.SetColumnSpan(lblHint, 2);
 
             cardSrc.Controls.Add(src);
-            main.Controls.Add(cardSrc, 0, 1);
+            main.Controls.Add(cardSrc, 0, 2);
 
             // ----- mode card -----
             cardMode = new Card();
@@ -533,7 +582,7 @@ namespace LegionGo2Installer
             md.SetColumnSpan(lblModeInfo, 2);
 
             cardMode.Controls.Add(md);
-            main.Controls.Add(cardMode, 0, 2);
+            main.Controls.Add(cardMode, 0, 3);
 
             // ----- progress -----
             TableLayoutPanel prog = MakeGrid();
@@ -559,7 +608,7 @@ namespace LegionGo2Installer
             prog.Controls.Add(bar, 0, 1);
             prog.SetColumnSpan(bar, 2);
 
-            main.Controls.Add(prog, 0, 3);
+            main.Controls.Add(prog, 0, 4);
 
             // ----- log -----
             Card logCard = new Card();
@@ -579,7 +628,7 @@ namespace LegionGo2Installer
             log.HideSelection = false;
             log.DetectUrls = false;
             logCard.Controls.Add(log);
-            main.Controls.Add(logCard, 0, 4);
+            main.Controls.Add(logCard, 0, 5);
 
             body.Controls.Add(main);
 
@@ -706,12 +755,14 @@ namespace LegionGo2Installer
         void WireEvents()
         {
             btnBrowse.Click += delegate { BrowseForInstaller(); };
-            btnReleases.Click += delegate
+            btnReleases.Click += delegate { OpenDriverPicker(null); };
+            btnCheckUpdates.Click += async delegate { await CheckUpdatesAsync(); };
+            btnDriverUpdate.Click += delegate
             {
-                using (AmdReleasePicker picker = new AmdReleasePicker())
-                    if (picker.ShowDialog(this) == DialogResult.OK)
-                        txtPath.Text = picker.DownloadedFile;
+                if (driverUpdate != null && driverUpdate.Releases != null)
+                    OpenDriverPicker(driverUpdate.Releases);
             };
+            btnAppUpdate.Click += async delegate { await DownloadAppAsync(); };
             btnRun.Click += delegate { StartRun(); };
             btnCancel.Click += delegate { CancelRun(); };
             btnLog.Click += delegate { OpenLog(); };
@@ -729,17 +780,29 @@ namespace LegionGo2Installer
             rbSoft.CheckedChanged += modeChanged;
             rbPatch.CheckedChanged += modeChanged;
             rbRevert.CheckedChanged += modeChanged;
-            cmbDevice.SelectedIndexChanged += modeChanged;
+            cmbDevice.SelectedIndexChanged += async delegate
+            {
+                UpdateUi();
+                if (IsHandleCreated && Visible)
+                {
+                    driverUpdate = null;
+                    lblDriverVersion.Text = "Installed driver: check again for this device";
+                    lblDriverUpdate.Text = "AMD release: check again for this device";
+                    driverGeneration++;
+                    UpdateUi();
+                    await CheckUpdatesAsync();
+                }
+            };
 
             txtPath.TextChanged += delegate { if (!running) ValidatePathHint(false); };
 
             DragEnter += delegate(object s, DragEventArgs e)
             {
-                if (!running && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
+                if (!running && !downloadingApp && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy;
             };
             DragDrop += delegate(object s, DragEventArgs e)
             {
-                if (running) return;
+                if (running || downloadingApp) return;
                 string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (files != null && files.Length > 0 && files[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
@@ -748,7 +811,7 @@ namespace LegionGo2Installer
                 }
             };
 
-            Shown += delegate
+            Shown += async delegate
             {
                 // Never let the window be bigger than the screen (small / scaled handheld displays).
                 Rectangle wa = Screen.FromControl(this).WorkingArea;
@@ -759,6 +822,7 @@ namespace LegionGo2Installer
                     Size = new Size(w, h);
                     Location = new Point(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2);
                 }
+                await CheckUpdatesAsync();
             };
 
             clock = new Timer();
@@ -771,10 +835,10 @@ namespace LegionGo2Installer
 
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
-                if (running)
+                if (running || downloadingApp)
                 {
                     e.Cancel = true;
-                    MessageBox.Show(this, "An operation is still running. Press Cancel first if you really want to stop it.",
+                    MessageBox.Show(this, downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
@@ -798,6 +862,139 @@ namespace LegionGo2Installer
                 ChangeWindowMessageFilterEx(Handle, 0x4A, 1, IntPtr.Zero);
             }
             catch { }
+        }
+
+        // ------------------------------------------------------------ update checks
+
+        async Task CheckUpdatesAsync()
+        {
+            if (checkingUpdates || running || downloadingApp) return;
+            checkingUpdates = true;
+            int device = cmbDevice.SelectedIndex;
+            int generation = driverGeneration;
+            bool go2 = device <= 0;
+            driverUpdate = null;
+            appUpdate = null;
+            lblDriverVersion.Text = "Detecting installed Windows driver...";
+            lblDriverUpdate.Text = "Checking AMD release notes...";
+            lblDriverUpdate.ForeColor = UI.Muted;
+            lblAppUpdate.Text = "App v" + AppUpdates.CurrentVersion.ToString(3) + " - checking GitHub...";
+            lblAppUpdate.ForeColor = UI.Muted;
+            UpdateUi();
+            try
+            {
+                // Both checks run independently; the GUI stays responsive.
+                await Task.WhenAll(CheckDriverAsync(go2, device, generation), CheckAppAsync());
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) AppendLog("Update check failed: " + ex.Message, UI.Warn);
+            }
+            finally
+            {
+                checkingUpdates = false;
+                if (!IsDisposed) UpdateUi();
+            }
+        }
+
+        async Task CheckAppAsync()
+        {
+            AppUpdate result = await Task.Run(() => AppUpdates.Check());
+            if (IsDisposed) return;
+            appUpdate = result;
+            lblAppUpdate.Text = "App v" + AppUpdates.CurrentVersion.ToString(3) +
+                (result.Version == null ? "" : " | GitHub v" + result.Version.ToString(3)) + " - " + result.Status;
+            lblAppUpdate.ForeColor = result.Available ? UI.Warn : UI.Muted;
+            AppendLog(lblAppUpdate.Text, lblAppUpdate.ForeColor);
+        }
+
+        bool CanShowDriverResult(int device, int generation)
+        {
+            return !IsDisposed && !running && device == cmbDevice.SelectedIndex && generation == driverGeneration;
+        }
+
+        async Task CheckDriverAsync(bool go2, int device, int generation)
+        {
+            InstalledDriver installed = await Task.Run(() =>
+            {
+                try { return InstalledDriver.Read(go2); }
+                catch (Exception ex) { return new InstalledDriver { Description = "Detection failed: " + ex.Message }; }
+            });
+            if (!CanShowDriverResult(device, generation)) return;
+
+            // Show the local version without waiting for the Internet.
+            lblDriverVersion.Text = "Installed driver: " + installed.Description;
+            DriverUpdate result = await Task.Run(() => DriverUpdate.Check(installed));
+            if (!CanShowDriverResult(device, generation)) return;
+
+            checkedDevice = device;
+            driverUpdate = result;
+            lblDriverVersion.Text = "Installed driver: " + result.Installed.Description +
+                (result.MatchedRelease == null ? "" : " | Adrenalin " + result.MatchedRelease);
+            lblDriverUpdate.Text = (result.Releases == null || result.Releases.Count == 0 ? "" : "Latest AMD: " + result.Releases[0].Version + " - ") + result.Status;
+            lblDriverUpdate.ForeColor = (result.Available || result.Potential) ? UI.Warn : result.Current ? UI.Good : UI.Muted;
+            AppendLog(lblDriverVersion.Text, UI.Muted);
+            AppendLog(lblDriverUpdate.Text, lblDriverUpdate.ForeColor);
+        }
+
+        void OpenDriverPicker(List<AmdRelease> cached)
+        {
+            if (running || downloadingApp) return;
+            using (AmdReleasePicker picker = new AmdReleasePicker(cached))
+                if (picker.ShowDialog(this) == DialogResult.OK)
+                {
+                    txtPath.Text = picker.DownloadedFile;
+                    if (rbPatch.Checked || rbRevert.Checked) rbFull.Checked = true;
+                }
+        }
+
+        async Task DownloadAppAsync()
+        {
+            if (running || downloadingApp || appUpdate == null || !appUpdate.Available) return;
+            AppUpdate update = appUpdate;
+            if (!update.CanDownload)
+            {
+                try { Process.Start(new ProcessStartInfo(AppUpdates.ReleasesPage) { UseShellExecute = true }); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                return;
+            }
+            string destination;
+            using (var dialog = new SaveFileDialog())
+            {
+                dialog.Title = "Save updated installer";
+                dialog.InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                dialog.FileName = "LegionGo2-Installer-v" + update.Version.ToString(3) + ".exe";
+                dialog.Filter = "Windows executable (*.exe)|*.exe";
+                dialog.OverwritePrompt = false;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                destination = dialog.FileName;
+            }
+            downloadingApp = true;
+            UpdateUi();
+            lblAppUpdate.Text = "Downloading app update...";
+            IProgress<string> progress = new Progress<string>(message => lblAppUpdate.Text = message);
+            try
+            {
+                await Task.Run(() => AppUpdates.Download(update, destination,
+                    (done, total) => progress.Report("Downloading app: " + (100 * done / total) + "%")));
+                lblAppUpdate.Text = "App update saved and SHA-256 verified.";
+                lblAppUpdate.ForeColor = UI.Good;
+                AppendLog("Updated app downloaded to " + destination, UI.Good);
+                MessageBox.Show(this, "The new app was downloaded and verified against GitHub's SHA-256 digest.\nClose this installer and run the downloaded EXE manually:\n" + destination,
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                lblAppUpdate.Text = "App download failed - " + ex.Message;
+                lblAppUpdate.ForeColor = UI.Warn;
+                AppendLog(lblAppUpdate.Text, UI.Warn);
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                downloadingApp = false;
+                UpdateUi();
+            }
         }
 
         // ------------------------------------------------------------ installer selection
@@ -952,7 +1149,7 @@ namespace LegionGo2Installer
         {
             bool go2 = IsGo2();
             Mode m = CurrentMode();
-            bool idle = !running;
+            bool idle = !running && !downloadingApp;
 
             cmbDevice.Enabled = idle;
             lblDevHint.Text = go2
@@ -965,6 +1162,11 @@ namespace LegionGo2Installer
             chkForce.Enabled = idle && m == Mode.Full;
             btnBrowse.Enabled = idle && NeedsInstaller();
             btnReleases.Enabled = idle && NeedsInstaller();
+            btnCheckUpdates.Enabled = idle && !checkingUpdates;
+            btnDriverUpdate.Enabled = idle && !checkingUpdates && checkedDevice == cmbDevice.SelectedIndex &&
+                driverUpdate != null && driverUpdate.Releases != null && driverUpdate.Releases.Count > 0;
+            btnAppUpdate.Enabled = idle && !checkingUpdates && appUpdate != null && appUpdate.Available;
+            btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Download app";
             txtPath.ReadOnly = !(idle && NeedsInstaller());
             txtPath.ForeColor = (idle && NeedsInstaller()) ? UI.Fg : UI.Muted;
 
@@ -1042,7 +1244,7 @@ namespace LegionGo2Installer
 
         void StartRun()
         {
-            if (running) return;
+            if (running || downloadingApp) return;
             Mode m = CurrentMode();
 
             if (NeedsInstaller() && !ValidatePathHint(true))
@@ -1175,6 +1377,10 @@ namespace LegionGo2Installer
 
         void Finished(int exitCode)
         {
+            driverGeneration++;
+            driverUpdate = null;
+            lblDriverVersion.Text = "Driver operation finished - check again after restart";
+            lblDriverUpdate.Text = "Check again to refresh the installed driver.";
             running = false;
             clock.Stop();
             bar.Busy = false;

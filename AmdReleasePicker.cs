@@ -19,6 +19,7 @@ namespace LegionGo2Installer
         internal string Date;
         internal Uri Download;
         internal Uri Referer;
+        internal List<Version> StoreVersions;
 
         public override string ToString()
         {
@@ -79,28 +80,36 @@ namespace LegionGo2Installer
             List<AmdRelease> releases = new List<AmdRelease>();
             foreach (string page in new[] { CurrentPage, PreviousPage })
             {
-                Uri uri = new Uri(page);
-                using (HttpWebResponse response = Request(uri, null, false))
+                try
                 {
-                    if (response.StatusCode != HttpStatusCode.OK)
-                        throw new IOException("AMD release page returned HTTP " + (int)response.StatusCode + ".");
-                    using (Stream stream = response.GetResponseStream())
-                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
+                    Uri uri = new Uri(page);
+                    using (HttpWebResponse response = Request(uri, null, false))
                     {
-                        char[] buffer = new char[8192];
-                        StringBuilder html = new StringBuilder();
-                        int count;
-                        while ((count = reader.Read(buffer, 0, buffer.Length)) != 0)
+                        if (response.StatusCode != HttpStatusCode.OK)
+                            throw new IOException("AMD release page returned HTTP " + (int)response.StatusCode + ".");
+                        using (Stream stream = response.GetResponseStream())
+                        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8, true))
                         {
-                            if (html.Length + count > 5 * 1024 * 1024)
-                                throw new InvalidDataException("AMD release page is unexpectedly large.");
-                            html.Append(buffer, 0, count);
+                            char[] buffer = new char[8192];
+                            StringBuilder html = new StringBuilder();
+                            int count;
+                            while ((count = reader.Read(buffer, 0, buffer.Length)) != 0)
+                            {
+                                if (html.Length + count > 5 * 1024 * 1024)
+                                    throw new InvalidDataException("AMD release page is unexpectedly large.");
+                                html.Append(buffer, 0, count);
+                            }
+                            List<AmdRelease> parsed = Parse(html.ToString(), uri);
+                            if (parsed.Count == 0)
+                                throw new InvalidDataException("No full Windows 11 installers found on an AMD release page. Its format may have changed.");
+                            releases.AddRange(parsed);
                         }
-                        List<AmdRelease> parsed = Parse(html.ToString(), uri);
-                        if (parsed.Count == 0)
-                            throw new InvalidDataException("No full Windows 11 installers found on an AMD release page. Its format may have changed.");
-                        releases.AddRange(parsed);
                     }
+                }
+                catch
+                {
+                    if (page == CurrentPage) throw;
+                    // The current page is enough for the newest release; older releases are optional.
                 }
             }
             return releases.OrderByDescending(r => r.Version).GroupBy(r => r.Version)
@@ -123,6 +132,7 @@ namespace LegionGo2Installer
 
         internal static void Download(AmdRelease release, string destination, Action<long, long> progress, Action verifying)
         {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             if (!IsDownloadUri(release.Download) ||
                 (release.Referer.AbsoluteUri != CurrentPage && release.Referer.AbsoluteUri != PreviousPage))
                 throw new InvalidDataException("The selected download is not from the approved AMD pages.");
@@ -267,7 +277,7 @@ namespace LegionGo2Installer
         bool busy;
         internal string DownloadedFile { get; private set; }
 
-        internal AmdReleasePicker()
+        internal AmdReleasePicker(List<AmdRelease> cached = null)
         {
             Text = "AMD driver releases";
             StartPosition = FormStartPosition.CenterParent;
@@ -304,7 +314,11 @@ namespace LegionGo2Installer
             download.SetBounds(400, 154, 165, 32);
             download.Click += async delegate { await DownloadAsync(); };
             Controls.Add(download);
-            Shown += async delegate { await LoadAsync(); };
+            Shown += async delegate
+            {
+                if (cached != null && cached.Count > 0) ShowReleases(cached);
+                else await LoadAsync();
+            };
             FormClosing += delegate(object sender, FormClosingEventArgs e)
             {
                 if (busy) { e.Cancel = true; status.Text = "Please wait for the current operation to finish."; }
@@ -327,9 +341,7 @@ namespace LegionGo2Installer
             try
             {
                 List<AmdRelease> items = await Task.Run(() => AmdReleases.Load());
-                foreach (AmdRelease item in items) releases.Items.Add(item);
-                releases.SelectedIndex = 0;
-                status.Text = "Choose a version to download.";
+                ShowReleases(items);
             }
             catch (Exception error)
             {
@@ -337,6 +349,15 @@ namespace LegionGo2Installer
                 MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally { SetBusy(false); }
+        }
+
+        void ShowReleases(List<AmdRelease> items)
+        {
+            releases.Items.Clear();
+            foreach (AmdRelease item in items) releases.Items.Add(item);
+            if (releases.Items.Count > 0) releases.SelectedIndex = 0;
+            status.Text = "Choose a version to download.";
+            SetBusy(false);
         }
 
         async Task DownloadAsync()

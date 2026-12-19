@@ -42,6 +42,16 @@ before extraction. If AMD changes its pages or a download fails, use **Browse** 
 
 Logs: `C:\ProgramData\LegionGo2-ForceBind\last-run.log`
 
+## Update checks
+
+When the app opens, it automatically checks the installed AMD graphics driver and the latest stable GitHub app release. **Check updates** repeats both checks on demand.
+
+- **Installed driver** shows the Windows driver version and provider for the matching present GPU. When multiple matching AMD adapters are present, the generic device mode does not guess which one to use.
+- **Latest AMD** shows the newest full Windows 11 release found on AMD's pages. The app reads AMD release notes for Windows Driver Store versions (there may be multiple graphics branches) to identify a matching installed Adrenalin release. A newer release is flagged when a match is found in the recent release list. An unmatched OEM/other driver is reported as unknown or a possible update, not as definitively out of date.
+- **Download driver** opens the AMD release picker with the most recent release selected. It downloads the official signed installer and selects it for installation; nothing is installed until you press Install. Compatibility with handhelds is not guaranteed.
+- **Download app** downloads a newer stable, versioned GitHub release asset to a new file, verifies its size and SHA-256 digest from GitHub, and lets you run it manually after closing the old app. It does not silently replace or execute the running installer. Missing digests or assets offer the GitHub Releases page instead.
+- Network or parsing failures do not prevent manually browsing for or installing an AMD package.
+
 ## Build
 
 No SDK needed, only Windows' built-in .NET Framework compiler:
@@ -50,7 +60,7 @@ No SDK needed, only Windows' built-in .NET Framework compiler:
 Build-And-Start-GUI.cmd
 ```
 
-CI builds the exe on every push (see `.github/workflows/build.yml`); tagging `v*` creates a release.
+CI builds and tests the exe on pushes (see `.github/workflows/main.yml`). The first versioned build is **v1.0.0**. For future releases, update all three version attributes in `AssemblyInfo.cs`, commit, and push a matching stable tag (for example `v1.0.1`). CI rejects mismatched executable/tag versions. GitHub's older non-numeric tags are not used in version comparisons.
 
 ## Troubleshooting
 
