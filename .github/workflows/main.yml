@@ -14,7 +14,7 @@ jobs:
       - name: Compile
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /resource:LICENSE,License.txt /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs
       - name: Test update logic
         shell: cmd
         run: |
@@ -33,9 +33,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: LegionGo2-Installer
-          path: LegionGo2-Installer.exe
+          path: |
+            LegionGo2-Installer.exe
+            LICENSE
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: LegionGo2-Installer.exe
+          files: |
+            LegionGo2-Installer.exe
+            LICENSE
