@@ -1,94 +1,105 @@
+
 # Legion Go AMD Driver Installer (GUI)
 
-A small Windows GUI that installs the **official AMD Adrenalin driver** on Lenovo Legion handhelds
-and avoids the **Code 43** error caused by the GPU missing from the driver's `amdgcf.dat` allow-list.
+A Windows GUI that installs the **official AMD Adrenalin driver** on Lenovo Legion handhelds and addresses the **Code 43** error caused by the GPU missing from the driver's `amdgcf.dat` allow-list.
 
-It wraps a PowerShell script (embedded in the exe) and shows progress and a live log.
+The application wraps an embedded PowerShell script and provides installation progress and live logging.
 
-If this saved you a headache, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
+If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
-## Devices
+## Supported Devices
 
 | Device | Status |
 |---|---|
-| Legion Go 2 (Z2 Extreme) | Works (original target) |
+| Legion Go 2 (Z2 Extreme) | Working |
 | Legion Go (Z1 / Z1 Extreme) | Reported working |
-| Legion Go S (Z2 Go) | **Untested** - uses the same generic path; reports welcome |
+| Legion Go S (Z2 Go) | Untested |
 
-The device is auto-detected (BIOS model + AMD GPU ID) and can be changed manually.
+The device is automatically detected using the BIOS model and AMD GPU ID. Manual selection is also available.
 
-## What it does
+## Features
 
-1. Verifies the AMD digital signature of the installer you selected.
-2. Unpacks it and force-installs the matching driver entry on your GPU.
-3. Adds your GPU's DEV/REV to `amdgcf.dat` (backup is kept, `Revert` restores it).
-4. Optionally installs AMD Software (Adrenalin).
+- Automatic GPU and device detection.
+- Installed AMD graphics driver version detection.
+- Automatic AMD driver update checks.
+- Download official AMD Adrenalin installers.
+- Automatic GitHub application update checks.
+- AMD digital signature verification.
+- GPU compatibility patch to address Code 43.
+- Backup and restore functionality.
+- Optional AMD Software installation.
+- Live installation progress and logging.
+
+## Installation
+
+1. Download `LegionGo2-Installer.exe` from [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases).
+2. Run the application as Administrator.
+3. Select an existing AMD installer using **Browse**, or download one using **AMD releases**.
+4. Click **Install**.
 5. Restart Windows.
 
-No AMD files are included in this repository.
+No AMD driver files are distributed within this repository.
 
-## Use
+## Automatic Updates
 
-1. Get `LegionGo2-Installer.exe` from [Releases](../../releases), or build it (below).
-2. Run it (needs administrator). Use **Browse** to select an installer you downloaded, or
-   **AMD releases** to choose and save one of up to five recent full Windows 11 installers.
-3. Press **Install**, then restart.
+The application automatically checks the following on startup:
 
-The release list comes from AMD's RX 9070 XT current and previous driver pages, not an
-AMD API or a handheld compatibility list. A listed release is not guaranteed to support
-your device. Downloads come from AMD, are checked for a valid Windows signature and an
-AMD signer, and do not overwrite existing files. The installer checks the signature again
-before extraction. If AMD changes its pages or a download fails, use **Browse** instead.
+- Installed AMD graphics driver version.
+- Latest available AMD Adrenalin release.
+- Latest stable application release on GitHub.
 
-Logs: `C:\ProgramData\LegionGo2-ForceBind\last-run.log`
+The **Check updates** button allows you to repeat these checks manually.
 
-## Update checks
+Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 
-When the app opens, it automatically checks the installed AMD graphics driver and the latest stable GitHub app release. **Check updates** repeats both checks on demand.
+Updates are not installed automatically without user interaction.
 
-- **Installed driver** shows the Windows driver version and provider for the matching present GPU. When multiple matching AMD adapters are present, the generic device mode does not guess which one to use.
-- **Latest AMD** shows the newest full Windows 11 release found on AMD's pages. The app reads AMD release notes for Windows Driver Store versions (there may be multiple graphics branches) to identify a matching installed Adrenalin release. A newer release is flagged when a match is found in the recent release list. An unmatched OEM/other driver is reported as unknown or a possible update, not as definitively out of date.
-- **Download driver** opens the AMD release picker with the most recent release selected. It downloads the official signed installer and selects it for installation; nothing is installed until you press Install. Compatibility with handhelds is not guaranteed.
-- **Download app** downloads a newer stable, versioned GitHub release asset to a new file, verifies its size and SHA-256 digest from GitHub, and lets you run it manually after closing the old app. It does not silently replace or execute the running installer. Missing digests or assets offer the GitHub Releases page instead.
-- Network or parsing failures do not prevent manually browsing for or installing an AMD package.
+The AMD release list is obtained from the RX 9070 XT driver pages. Availability of a driver does not guarantee compatibility with every handheld device.
 
-## Build
+## Build from Source
 
-No SDK needed, only Windows' built-in .NET Framework compiler:
+No additional SDK is required. The application uses the Windows .NET Framework compiler.
 
-```
-Build-And-Start-GUI.cmd
-```
+Run:
 
-CI builds and tests the exe on pushes (see `.github/workflows/main.yml`). The first versioned build is **v1.0.0**. For future releases, update all three version attributes in `AssemblyInfo.cs`, commit, and push a matching stable tag (for example `v1.0.1`). CI rejects mismatched executable/tag versions. GitHub's older non-numeric tags are not used in version comparisons.
+`Build-And-Start-GUI.cmd`
+
+GitHub Actions automatically builds and tests the application. Versioned release tags, such as `v1.0.0`, trigger the release workflow.
 
 ## Troubleshooting
 
-- **Code 43 after install:** restart; if it persists, open an issue with the log and the GPU Hardware ID
-  (Device Manager > Display adapters > Properties > Details > Hardware Ids).
-- **"AMD INF has no entry for DEV_xxxx":** that Adrenalin version does not include your GPU.
-- **Undo:** use *Revert patch*, or Device Manager > Roll Back Driver.
+- **Code 43:** Restart Windows after installation.
+- **Unsupported GPU:** The selected AMD driver may not contain the required GPU entry.
+- **Restore original driver:** Use the Revert option or Windows Device Manager.
+- **Download failure:** Download the official AMD installer manually and select it using Browse.
 
-## Disclaimer
+Installation logs:
 
-This modifies a graphics driver package on your system. Use at your own risk. Not affiliated with or
-endorsed by AMD or Lenovo. Create a restore point first.
+`C:\ProgramData\LegionGo2-ForceBind\last-run.log`
 
 ## Acknowledgments and Credits
 
-Special thanks to DontDoMuch and the contributors of the original LeGo AMD Graphics Driver Toolkit for their valuable work and contributions to the Legion Go community.
+Special thanks to **DontDoMuch** and the contributors of the original **LeGo AMD Graphics Driver Toolkit** for their valuable work and contributions to the Legion Go community.
 
-* LeGo AMD Graphics Driver Toolkit
-* BYOF Finesse
+Original projects:
 
-This project aims to contribute to the Legion Go community by improving accessibility, driver installation, and update management.
+- [LeGo AMD Graphics Driver Toolkit](https://github.com/DontDoMuch/LeGo1-graphic-driver-toolkit)
+- [BYOF Finesse](https://github.com/DontDoMuch/Finesse)
 
 The original LeGo AMD Graphics Driver Toolkit is distributed under the MIT License.
 
-Copyright (c) 2026 LeGo AMD Driver Toolkit contributors
+**Copyright (c) 2026 LeGo AMD Driver Toolkit contributors**
 
-All applicable third-party copyright and license notices are respected. This project is independently maintained and is not officially affiliated with DontDoMuch, BYOF Finesse, AMD, or Lenovo.
+The original toolkit's license is available [here](https://github.com/DontDoMuch/LeGo1-graphic-driver-toolkit/blob/main/LICENSE).
+
+This independently maintained project aims to contribute to the Legion Go community by improving accessibility, driver installation, and update management while respecting applicable third-party licenses and contributions.
+
+## Disclaimer
+
+This is an unofficial community project and is not affiliated with or endorsed by AMD, Lenovo, DontDoMuch, or BYOF Finesse.
+
+Modifying graphics drivers may cause compatibility or stability issues. Create a system restore point before installation and use this software at your own risk.
 
 ## License
 
-MIT - see `LICENSE`.
+This project's original contributions are distributed under the [MIT License](LICENSE). Incorporated third-party code remains subject to its applicable original license terms.
