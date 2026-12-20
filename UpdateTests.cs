@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 
 namespace LegionGo2Installer
 {
@@ -17,8 +18,49 @@ namespace LegionGo2Installer
             return new AmdRelease { Version = new Version(release), StoreVersions = versions };
         }
 
+        static void TestLayout()
+        {
+            // Representative client areas (allowing room for caption/taskbar).
+            Size[] screens = { new Size(1920, 1100), new Size(2560, 1490),
+                new Size(1280, 720), new Size(800, 530), new Size(700, 420), new Size(1080, 1800) };
+            Rectangle[] sections = { new Rectangle(24, 116, 233, 654),
+                new Rectangle(276, 116, 1136, 654), new Rectangle(24, 786, 1388, 92) };
+            Rectangle[] installCards = { new Rectangle(0, 96, 684, 194),
+                new Rectangle(0, 306, 684, 218), new Rectangle(702, 96, 434, 428),
+                new Rectangle(0, 540, 1136, 114) };
+            foreach (Size screen in screens)
+            {
+                float scale = SurfaceGeometry.Scale(screen, 1440, 900);
+                Rectangle canvas = SurfaceGeometry.Rect(new Rectangle(0, 0, 1440, 900), scale);
+                Assert(canvas.Width <= screen.Width && canvas.Height <= screen.Height, "Dashboard must fit the current client area.");
+                Assert(canvas.Width > 0 && canvas.Height > 0, "Dashboard must remain visible.");
+                Rectangle page = SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 654), scale);
+                AssertSeparated(sections, canvas, scale);
+                AssertSeparated(installCards, page, scale);
+                Rectangle action = SurfaceGeometry.Rect(new Rectangle(1030, 14, 336, 64), scale);
+                Assert(action.Width > 100 && action.Height > 20, "Primary button must remain accessible.");
+                Console.WriteLine("Layout " + screen.Width + "x" + screen.Height + ": " +
+                    canvas.Width + "x" + canvas.Height + ", action height " + action.Height);
+            }
+            float go2 = SurfaceGeometry.Scale(new Size(1920, 1100), 1440, 900);
+            Assert(SurfaceGeometry.FontPixels(22, go2) >= 26, "Legion Go 2 text must be at least 26 design-scaled pixels.");
+            Assert(SurfaceGeometry.Rect(new Rectangle(0, 0, 336, 64), go2).Height >= 75, "Legion Go 2 primary button must be touch sized.");
+        }
+
+        static void AssertSeparated(Rectangle[] rects, Rectangle parent, float scale)
+        {
+            for (int i = 0; i < rects.Length; i++)
+            {
+                Rectangle current = SurfaceGeometry.Rect(rects[i], scale);
+                Assert(parent.Contains(current), "Section must fit its parent.");
+                for (int j = 0; j < i; j++)
+                    Assert(!current.IntersectsWith(SurfaceGeometry.Rect(rects[j], scale)), "Sections must not overlap.");
+            }
+        }
+
         static void Main()
         {
+            TestLayout();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +
                 "<p>Ryzen AI NPU Driver version 32.00.20102.4480</p>");

@@ -279,41 +279,60 @@ namespace LegionGo2Installer
 
         internal AmdReleasePicker(List<AmdRelease> cached = null)
         {
+            AutoScaleMode = AutoScaleMode.None;
             Text = "AMD driver releases";
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(580, 200);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            ClientSize = new Size(800, 390);
+            MinimumSize = new Size(520, 285);
+            FormBorderStyle = FormBorderStyle.Sizable;
             MaximizeBox = false;
             MinimizeBox = false;
-            BackColor = UI.Card;
+            ShowInTaskbar = false;
+            BackColor = UI.Bg;
             ForeColor = UI.Fg;
-            Font = new Font(Font.FontFamily, Font.SizeInPoints + 1f);
-            Label explanation = new Label { Text = "The 5 most recent Windows 11 full installers from AMD's pages.\nCompatibility with your handheld is not guaranteed.",
-                Location = new Point(15, 12), Size = new Size(550, 44) };
-            Controls.Add(explanation);
-            releases.DropDownStyle = ComboBoxStyle.DropDownList;
-            releases.FlatStyle = FlatStyle.Flat;
-            releases.BackColor = UI.Bg;
-            releases.ForeColor = UI.Fg;
-            releases.Font = new Font("Segoe UI", 10.5f);
-            releases.SetBounds(15, 62, 370, 28);
-            Controls.Add(releases);
+
+            var surface = new ScaledSurface(this, 800, 390);
+            Panel root = surface.Canvas;
+            surface.Label(root, "AMD driver releases", 24, 15, 752, 51, 35, UI.Fg, true);
+            surface.Label(root, "Recent Windows 11 installers from AMD. Handheld compatibility may vary.",
+                24, 69, 752, 57, 21, UI.Muted, false);
+            Card content = surface.Box(root, 24, 135, 752, 161);
+            surface.Label(content, "SELECT VERSION", 18, 9, 714, 34, 20, UI.Accent2, true);
+            ScaledSurface.StyleCombo(releases);
+            surface.Put(content, releases, 18, 50, 515, 57, 24, true);
             refresh.Text = "Refresh";
             refresh.BackColor = UI.Btn2;
             refresh.ForeColor = UI.Fg;
             refresh.FlatStyle = FlatStyle.Flat;
-            refresh.SetBounds(400, 60, 165, 32);
+            refresh.FlatAppearance.BorderSize = 0;
+            refresh.UseVisualStyleBackColor = false;
+            refresh.Cursor = Cursors.Hand;
+            surface.Put(content, refresh, 545, 50, 188, 57, 22, true);
             refresh.Click += async delegate { await LoadAsync(); };
-            Controls.Add(refresh);
-            status.SetBounds(15, 102, 550, 44);
-            Controls.Add(status);
+            status.TextAlign = ContentAlignment.MiddleLeft;
+            status.AutoEllipsis = true;
+            status.ForeColor = UI.Fg;
+            surface.Put(content, status, 18, 112, 715, 41, 20);
             download.Text = "Download";
-            download.BackColor = UI.Btn2;
-            download.ForeColor = UI.Fg;
+            download.BackColor = UI.Accent;
+            download.ForeColor = Color.White;
             download.FlatStyle = FlatStyle.Flat;
-            download.SetBounds(400, 154, 165, 32);
+            download.FlatAppearance.BorderSize = 0;
+            download.UseVisualStyleBackColor = false;
+            download.Cursor = Cursors.Hand;
+            surface.Put(root, download, 472, 314, 304, 60, 25, true);
             download.Click += async delegate { await DownloadAsync(); };
-            Controls.Add(download);
+            surface.Label(root, "AMD signature verification enabled", 24, 315, 430, 59, 19, UI.Muted, false);
+            surface.ApplyLayout();
+            SetBusy(false);
+            Load += delegate
+            {
+                Rectangle area = Screen.FromControl(Owner ?? this).WorkingArea;
+                float scale = Owner == null ? 1f : Math.Max(0.65f, Math.Min(1.65f, Owner.ClientSize.Width / 1440f));
+                scale = Math.Min(scale, Math.Min((area.Width - 48) / 800f, (area.Height - 90) / 390f));
+                ClientSize = new Size((int)(800 * scale), (int)(390 * scale));
+                surface.ApplyLayout();
+            };
             Shown += async delegate
             {
                 if (cached != null && cached.Count > 0) ShowReleases(cached);

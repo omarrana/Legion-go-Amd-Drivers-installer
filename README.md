@@ -30,6 +30,10 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 - Optional AMD Software installation.
 - Live installation progress and logging.
 
+## Handheld-friendly interface
+
+Version 1.0.4 introduces a completely redesigned, Legion-inspired command center: a graphite gaming theme, red actions, cyan status labels, larger touch controls, and separate **Install**, **Updates**, and **Activity** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
+
 ## Installation
 
 1. Download `LegionGo2-Installer.exe` from [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases).

@@ -50,23 +50,24 @@ namespace LegionGo2Installer
 
     static class UI
     {
-        public static readonly Color Bg = Color.FromArgb(20, 20, 26);
-        public static readonly Color Card = Color.FromArgb(30, 30, 39);
-        public static readonly Color CardBorder = Color.FromArgb(46, 46, 58);
-        public static readonly Color Console = Color.FromArgb(14, 14, 19);
+        public static readonly Color Bg = Color.FromArgb(12, 14, 18);
+        public static readonly Color Card = Color.FromArgb(24, 28, 35);
+        public static readonly Color CardBorder = Color.FromArgb(53, 61, 70);
+        public static readonly Color Console = Color.FromArgb(9, 12, 16);
         public static readonly Color Fg = Color.FromArgb(235, 235, 242);
-        public static readonly Color Muted = Color.FromArgb(150, 150, 166);
-        public static readonly Color Accent = Color.FromArgb(92, 140, 255);
-        public static readonly Color AccentHover = Color.FromArgb(120, 163, 255);
-        public static readonly Color Accent2 = Color.FromArgb(150, 92, 255);
+        public static readonly Color Muted = Color.FromArgb(176, 187, 200);
+        public static readonly Color Accent = Color.FromArgb(188, 35, 57);
+        public static readonly Color AccentHover = Color.FromArgb(216, 49, 70);
+        public static readonly Color Accent2 = Color.FromArgb(65, 217, 228);
         public static readonly Color Good = Color.FromArgb(61, 220, 132);
         public static readonly Color Warn = Color.FromArgb(255, 200, 87);
         public static readonly Color Bad = Color.FromArgb(255, 107, 107);
-        public static readonly Color Btn2 = Color.FromArgb(48, 48, 62);
-        public static readonly Color Btn2Hover = Color.FromArgb(64, 64, 82);
+        public static readonly Color Btn2 = Color.FromArgb(39, 46, 56);
+        public static readonly Color Btn2Hover = Color.FromArgb(59, 71, 84);
 
         public static GraphicsPath Round(Rectangle r, int radius)
         {
+            radius = Math.Max(1, Math.Min(radius, Math.Min(r.Width, r.Height) / 2));
             int d = radius * 2;
             GraphicsPath p = new GraphicsPath();
             p.AddArc(r.X, r.Y, d, d, 180, 90);
@@ -141,9 +142,11 @@ namespace LegionGo2Installer
             {
                 g.FillPath(fill, p);
                 g.DrawPath(pen, p);
-                g.FillEllipse(dot, 14, Height / 2 - 3, 7, 7);
+                int d = Math.Max(5, Height / 5);
+                g.FillEllipse(dot, Height / 3, (Height - d) / 2, d, d);
             }
-            Rectangle tr = new Rectangle(26, 0, Width - 30, Height);
+            int left = Math.Max(10, Height * 2 / 3);
+            Rectangle tr = new Rectangle(left, 0, Math.Max(1, Width - left - 4), Height);
             TextRenderer.DrawText(g, Text, Font, tr, tone,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
@@ -273,6 +276,167 @@ namespace LegionGo2Installer
         }
     }
 
+    // All coordinates are in design pixels, not WinForms logical/DPI units.
+    // The entire surface is projected from the real client rectangle on resize.
+    internal static class SurfaceGeometry
+    {
+        internal static float Scale(Size available, int width, int height)
+        {
+            return Math.Max(0.01f, Math.Min((float)available.Width / width, (float)available.Height / height));
+        }
+
+        internal static Rectangle Rect(Rectangle design, float scale)
+        {
+            return Rectangle.FromLTRB((int)Math.Round(design.Left * scale), (int)Math.Round(design.Top * scale),
+                (int)Math.Round(design.Right * scale), (int)Math.Round(design.Bottom * scale));
+        }
+
+        internal static float FontPixels(float designSize, float scale)
+        {
+            return Math.Max(7f, (float)Math.Round(designSize * scale * 2f) / 2f);
+        }
+    }
+
+    internal sealed class ScaledSurface
+    {
+        sealed class Item
+        {
+            internal Control Control;
+            internal Rectangle Bounds;
+            internal float FontSize;
+            internal bool Bold;
+            internal string Family;
+        }
+
+        readonly Form owner;
+        readonly int width, height;
+        readonly List<Item> items = new List<Item>();
+        readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
+        internal readonly Panel Canvas;
+        bool layingOut;
+
+        internal ScaledSurface(Form form, int designWidth, int designHeight)
+        {
+            owner = form;
+            width = designWidth;
+            height = designHeight;
+            Canvas = new Panel { BackColor = UI.Bg, AutoSize = false };
+            owner.Controls.Add(Canvas);
+            owner.ClientSizeChanged += delegate { ApplyLayout(); };
+            owner.Disposed += delegate { foreach (Font font in fonts.Values) font.Dispose(); };
+        }
+
+        internal void Put(Control parent, Control control, int x, int y, int w, int h,
+            float fontSize = 0, bool bold = false, string family = "Segoe UI")
+        {
+            control.Dock = DockStyle.None;
+            control.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            control.Margin = Padding.Empty;
+            parent.Controls.Add(control);
+            items.Add(new Item { Control = control, Bounds = new Rectangle(x, y, w, h), FontSize = fontSize, Bold = bold, Family = family });
+        }
+
+        internal Label Label(Control parent, string text, int x, int y, int w, int h, float size, Color color, bool bold)
+        {
+            Label label = new Label { Text = text, AutoSize = false, ForeColor = color, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            Put(parent, label, x, y, w, h, size, bold);
+            return label;
+        }
+
+        internal Card Box(Control parent, int x, int y, int w, int h)
+        {
+            Card card = new Card { BackColor = UI.Card };
+            Put(parent, card, x, y, w, h);
+            return card;
+        }
+
+        internal Button Button(Control parent, string text, int x, int y, int w, int h, float size, bool primary)
+        {
+            Button button = new Button { Text = text, FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false, BackColor = primary ? UI.Accent : UI.Btn2,
+                ForeColor = UI.Fg, Cursor = Cursors.Hand };
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseOverBackColor = primary ? UI.AccentHover : UI.Btn2Hover;
+            button.FlatAppearance.MouseDownBackColor = primary ? UI.AccentHover : UI.Btn2Hover;
+            Put(parent, button, x, y, w, h, size, true);
+            return button;
+        }
+
+        internal static void StyleCombo(ComboBox combo)
+        {
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.DrawMode = DrawMode.OwnerDrawFixed;
+            combo.FlatStyle = FlatStyle.Flat;
+            combo.BackColor = UI.Console;
+            combo.ForeColor = UI.Fg;
+            combo.DrawItem += delegate(object sender, DrawItemEventArgs e)
+            {
+                if (e.Index < 0) return;
+                bool selected = (e.State & DrawItemState.Selected) != 0;
+                using (SolidBrush brush = new SolidBrush(selected ? UI.Btn2Hover : UI.Console))
+                    e.Graphics.FillRectangle(brush, e.Bounds);
+                Rectangle text = Rectangle.Inflate(e.Bounds, -Math.Max(4, combo.Font.Height / 4), 0);
+                TextRenderer.DrawText(e.Graphics, combo.GetItemText(combo.Items[e.Index]), combo.Font, text,
+                    combo.Enabled ? UI.Fg : UI.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                e.DrawFocusRectangle();
+            };
+        }
+
+        internal void ApplyLayout()
+        {
+            if (layingOut || owner.IsDisposed || owner.WindowState == FormWindowState.Minimized ||
+                owner.ClientSize.Width < 1 || owner.ClientSize.Height < 1) return;
+            layingOut = true;
+            try
+            {
+                float scale = SurfaceGeometry.Scale(owner.ClientSize, width, height);
+                Rectangle canvas = SurfaceGeometry.Rect(new Rectangle(0, 0, width, height), scale);
+                Canvas.SuspendLayout();
+                Canvas.Bounds = new Rectangle((owner.ClientSize.Width - canvas.Width) / 2,
+                    (owner.ClientSize.Height - canvas.Height) / 2, canvas.Width, canvas.Height);
+                foreach (Item item in items)
+                {
+                    Control control = item.Control;
+                    if (item.FontSize > 0)
+                    {
+                        float pixels = SurfaceGeometry.FontPixels(item.FontSize, scale);
+                        string key = item.Family + "|" + item.Bold + "|" + pixels;
+                        Font font;
+                        if (!fonts.TryGetValue(key, out font))
+                        {
+                            font = new Font(item.Family, pixels, item.Bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+                            fonts.Add(key, font);
+                        }
+                        if (!Object.ReferenceEquals(control.Font, font)) control.Font = font;
+                    }
+                    Rectangle bounds = SurfaceGeometry.Rect(item.Bounds, scale);
+                    Card card = control as Card;
+                    if (card != null) card.Radius = Math.Max(4, (int)Math.Round(13 * scale));
+                    ComboBox combo = control as ComboBox;
+                    if (combo != null)
+                    {
+                        combo.ItemHeight = Math.Max(combo.Font.Height, Math.Min(250, bounds.Height - (int)Math.Round(10 * scale)));
+                        combo.DropDownWidth = bounds.Width;
+                        bounds.Y += Math.Max(0, (bounds.Height - combo.PreferredHeight) / 2);
+                        bounds.Height = combo.PreferredHeight;
+                    }
+                    TextBox input = control as TextBox;
+                    if (input != null && !input.Multiline)
+                    {
+                        bounds.Y += Math.Max(0, (bounds.Height - input.PreferredHeight) / 2);
+                        bounds.Height = input.PreferredHeight;
+                    }
+                    control.Bounds = bounds;
+                }
+            }
+            finally
+            {
+                Canvas.ResumeLayout(false);
+                layingOut = false;
+            }
+        }
+    }
+
     class MainForm : Form
     {
         [DllImport("dwmapi.dll")]
@@ -284,7 +448,12 @@ namespace LegionGo2Installer
         enum Mode { Full, SoftwareOnly, PatchOnly, Revert }
 
         // ---- UI ----
-        Panel header;
+        ScaledSurface dashboard;
+        Panel pageHost;
+        Panel[] pages;
+        Button[] navButtons;
+        Label lblInstalledSummary, lblCheckState, lblDriverRail, lblAppRail;
+        ToolTip detailTips;
         Chip chip;
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
@@ -299,10 +468,8 @@ namespace LegionGo2Installer
         RadioButton rbFull, rbSoft, rbPatch, rbRevert;
         CheckBox chkSoft, chkForce;
         ComboBox cmbDevice;
-        Card cardDev;
         SlimProgress bar;
         RichTextBox log;
-        Card cardSrc, cardMode;
         Timer clock;
 
         // ---- state ----
@@ -322,14 +489,14 @@ namespace LegionGo2Installer
 
         public MainForm()
         {
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            Text = "Legion Go 2 Driver Installer  v" + AppUpdates.CurrentVersion.ToString(3);
+            AutoScaleMode = AutoScaleMode.None;
+            Text = "Legion Go Driver Installer  v" + AppUpdates.CurrentVersion.ToString(3);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = UI.Bg;
             ForeColor = UI.Fg;
-            ClientSize = new Size(860, 900);
-            MinimumSize = new Size(760, 560);
+            ClientSize = new Size(1220, 760);
+            MinimumSize = new Size(700, 460);
+            WindowState = FormWindowState.Maximized;
             StartPosition = FormStartPosition.CenterScreen;
             DoubleBuffered = true;
             AllowDrop = true;
@@ -347,407 +514,190 @@ namespace LegionGo2Installer
 
         // ------------------------------------------------------------ UI construction
 
-        static Label MakeLabel(string text, Font font, Color color)
-        {
-            Label l = new Label();
-            l.Text = text;
-            l.Font = font;
-            l.ForeColor = color;
-            l.AutoSize = false;
-            l.Dock = DockStyle.Fill;
-            l.TextAlign = ContentAlignment.MiddleLeft;
-            l.Margin = new Padding(0);
-            return l;
-        }
-
-        static Button MakeButton(string text, Color back, Color hover, int width)
-        {
-            Button b = new Button();
-            b.Text = text;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderSize = 0;
-            b.FlatAppearance.MouseOverBackColor = hover;
-            b.FlatAppearance.MouseDownBackColor = hover;
-            b.UseVisualStyleBackColor = false;
-            b.BackColor = back;
-            b.ForeColor = Color.White;
-            b.Font = new Font("Segoe UI Semibold", 10f);
-            b.Cursor = Cursors.Hand;
-            b.Size = new Size(width, 42);
-            return b;
-        }
-
-        static TableLayoutPanel MakeGrid()
-        {
-            TableLayoutPanel t = new TableLayoutPanel();
-            t.Dock = DockStyle.Fill;
-            t.Margin = new Padding(0);
-            t.Padding = new Padding(0);
-            return t;
-        }
-
+        // A single, pixel-scaled canvas. Windows Forms autoscaling is disabled
+        // because mixing font/DPI scaling with fixed table rows clipped controls.
         void BuildUi()
         {
-            SuspendLayout();
-
-            // ---------- body ----------
-            Panel body = new Panel();
-            body.Dock = DockStyle.Fill;
-            body.Padding = new Padding(24, 4, 24, 4);
-            body.AutoScroll = true;
-            body.AutoScrollMinSize = new Size(0, 850);
-            body.BackColor = UI.Bg;
-
-            TableLayoutPanel main = MakeGrid();
-            main.ColumnCount = 1;
-            main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            main.RowCount = 6;
-            main.MinimumSize = new Size(0, 850);
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 124f));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 154f));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 130f));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 200f));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 60f));
-            main.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            // ----- device card -----
-            cardDev = new Card();
-            cardDev.Dock = DockStyle.Fill;
-            cardDev.BackColor = UI.Card;
-            cardDev.Padding = new Padding(20, 10, 20, 8);
-            cardDev.Margin = new Padding(0, 0, 0, 12);
-
-            TableLayoutPanel dv = MakeGrid();
-            dv.ColumnCount = 1;
-            dv.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            dv.RowCount = 3;
-            dv.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            dv.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
-            dv.RowStyles.Add(new RowStyle(SizeType.Absolute, 24f));
-            lblDevCap = MakeLabel("YOUR DEVICE", new Font("Segoe UI Semibold", 8.5f), UI.Muted);
-            dv.Controls.Add(lblDevCap, 0, 0);
-
-            cmbDevice = new ComboBox();
-            cmbDevice.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbDevice.FlatStyle = FlatStyle.Flat;
-            cmbDevice.BackColor = Color.FromArgb(20, 20, 26);
-            cmbDevice.ForeColor = UI.Fg;
-            cmbDevice.Font = new Font("Segoe UI", 10.5f);
-            cmbDevice.Width = 380;
-            cmbDevice.Anchor = AnchorStyles.Left;
-            cmbDevice.Margin = new Padding(0);
-            cmbDevice.Items.Add("Legion Go 2  (Z2 Extreme)");
-            cmbDevice.Items.Add("Legion Go  (Z1 / Z1 Extreme)");
-            cmbDevice.Items.Add("Legion Go S  (Z2 Go / Z1 Extreme)");
-            cmbDevice.SelectedIndex = 0;
-            dv.Controls.Add(cmbDevice, 0, 1);
-
-            lblDevHint = MakeLabel("", new Font("Segoe UI", 9f), UI.Muted);
-            dv.Controls.Add(lblDevHint, 0, 2);
-
-            cardDev.Controls.Add(dv);
-            main.Controls.Add(cardDev, 0, 0);
-
-            // ----- updates card -----
-            Card updateCard = new Card();
-            updateCard.Dock = DockStyle.Fill;
-            updateCard.BackColor = UI.Card;
-            updateCard.Padding = new Padding(20, 8, 20, 8);
-            updateCard.Margin = new Padding(0, 0, 0, 12);
-
-            TableLayoutPanel updates = MakeGrid();
-            updates.ColumnCount = 2;
-            updates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            updates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 158f));
-            updates.RowCount = 3;
-            updates.RowStyles.Add(new RowStyle(SizeType.Absolute, 36f));
-            updates.RowStyles.Add(new RowStyle(SizeType.Absolute, 46f));
-            updates.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            lblDriverVersion = MakeLabel("Installed driver: waiting for check", new Font("Segoe UI Semibold", 9.5f), UI.Fg);
-            lblDriverVersion.AutoEllipsis = true;
-            lblDriverUpdate = MakeLabel("AMD release: waiting for check", new Font("Segoe UI", 9f), UI.Muted);
-            lblDriverUpdate.AutoEllipsis = true;
-            lblAppUpdate = MakeLabel("App v" + AppUpdates.CurrentVersion.ToString(3) + " - waiting for check", new Font("Segoe UI", 9f), UI.Muted);
-            lblAppUpdate.AutoEllipsis = true;
-            btnCheckUpdates = MakeButton("Check updates", UI.Btn2, UI.Btn2Hover, 150);
-            btnDriverUpdate = MakeButton("Download driver", UI.Btn2, UI.Btn2Hover, 150);
-            btnAppUpdate = MakeButton("Download app", UI.Btn2, UI.Btn2Hover, 150);
-            foreach (Button button in new[] { btnCheckUpdates, btnDriverUpdate, btnAppUpdate })
-            {
-                button.Height = 32;
-                button.Anchor = AnchorStyles.Right;
-                button.Margin = new Padding(0);
-            }
-            updates.Controls.Add(lblDriverVersion, 0, 0);
-            updates.Controls.Add(btnCheckUpdates, 1, 0);
-            updates.Controls.Add(lblDriverUpdate, 0, 1);
-            updates.Controls.Add(btnDriverUpdate, 1, 1);
-            updates.Controls.Add(lblAppUpdate, 0, 2);
-            updates.Controls.Add(btnAppUpdate, 1, 2);
-            updateCard.Controls.Add(updates);
-            main.Controls.Add(updateCard, 0, 1);
-
-            // ----- source card -----
-            cardSrc = new Card();
-            cardSrc.Dock = DockStyle.Fill;
-            cardSrc.BackColor = UI.Card;
-            cardSrc.Padding = new Padding(20, 10, 20, 8);
-            cardSrc.Margin = new Padding(0, 0, 0, 12);
-
-            TableLayoutPanel src = MakeGrid();
-            src.ColumnCount = 2;
-            src.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            src.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230f));
-            src.RowCount = 3;
-            src.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            src.RowStyles.Add(new RowStyle(SizeType.Absolute, 44f));
-            src.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-
-            Label capSrc = MakeLabel("AMD ADRENALIN INSTALLER", new Font("Segoe UI Semibold", 8.5f), UI.Muted);
-            src.Controls.Add(capSrc, 0, 0);
-            src.SetColumnSpan(capSrc, 2);
-
-            txtPath = new TextBox();
-            txtPath.BorderStyle = BorderStyle.FixedSingle;
-            txtPath.BackColor = Color.FromArgb(20, 20, 26);
-            txtPath.ForeColor = UI.Fg;
-            txtPath.Font = new Font("Segoe UI", 10.5f);
-            txtPath.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtPath.Margin = new Padding(0, 0, 10, 0);
-            src.Controls.Add(txtPath, 0, 1);
-
-            btnBrowse = MakeButton("Browse...", UI.Btn2, UI.Btn2Hover, 106);
-            btnBrowse.Height = 34;
-            btnBrowse.Margin = new Padding(0);
-            btnReleases = MakeButton("AMD releases", UI.Btn2, UI.Btn2Hover, 115);
-            btnReleases.Height = 34;
-            btnReleases.Margin = new Padding(8, 0, 0, 0);
-            FlowLayoutPanel sourceButtons = new FlowLayoutPanel();
-            sourceButtons.Dock = DockStyle.Fill;
-            sourceButtons.Margin = new Padding(0);
-            sourceButtons.WrapContents = false;
-            sourceButtons.Controls.Add(btnBrowse);
-            sourceButtons.Controls.Add(btnReleases);
-            src.Controls.Add(sourceButtons, 1, 1);
-
-            lblHint = MakeLabel("", new Font("Segoe UI", 9f), UI.Muted);
-            src.Controls.Add(lblHint, 0, 2);
-            src.SetColumnSpan(lblHint, 2);
-
-            cardSrc.Controls.Add(src);
-            main.Controls.Add(cardSrc, 0, 2);
-
-            // ----- mode card -----
-            cardMode = new Card();
-            cardMode.Dock = DockStyle.Fill;
-            cardMode.BackColor = UI.Card;
-            cardMode.Padding = new Padding(20, 10, 20, 8);
-            cardMode.Margin = new Padding(0, 0, 0, 12);
-
-            TableLayoutPanel md = MakeGrid();
-            md.ColumnCount = 2;
-            md.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            md.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
-            md.RowCount = 5;
-            md.RowStyles.Add(new RowStyle(SizeType.Absolute, 28f));
-            md.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
-            md.RowStyles.Add(new RowStyle(SizeType.Absolute, 32f));
-            md.RowStyles.Add(new RowStyle(SizeType.Absolute, 34f));
-            md.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-
-            Label capMode = MakeLabel("WHAT TO DO", new Font("Segoe UI Semibold", 8.5f), UI.Muted);
-            md.Controls.Add(capMode, 0, 0);
-            md.SetColumnSpan(capMode, 2);
-
-            rbFull = MakeRadio("Full install  (driver + Go 2 patch + AMD Software)");
-            rbSoft = MakeRadio("AMD Software only  (use after the restart)");
-            rbPatch = MakeRadio("Patch only  (driver already installed by hand)");
-            rbRevert = MakeRadio("Revert the Go 2 patch");
-            rbFull.Checked = true;
-            md.Controls.Add(rbFull, 0, 1);
-            md.Controls.Add(rbSoft, 1, 1);
-            md.Controls.Add(rbPatch, 0, 2);
-            md.Controls.Add(rbRevert, 1, 2);
-
-            chkSoft = MakeCheck("Also install AMD Software (Adrenalin)");
-            chkForce = MakeCheck("Force reinstall even if already installed");
-            chkSoft.Checked = true;
-            chkForce.Checked = true;
-            md.Controls.Add(chkSoft, 0, 3);
-            md.Controls.Add(chkForce, 1, 3);
-
-            lblModeInfo = MakeLabel("", new Font("Segoe UI", 9f), UI.Muted);
-            lblModeInfo.TextAlign = ContentAlignment.TopLeft;
-            md.Controls.Add(lblModeInfo, 0, 4);
-            md.SetColumnSpan(lblModeInfo, 2);
-
-            cardMode.Controls.Add(md);
-            main.Controls.Add(cardMode, 0, 3);
-
-            // ----- progress -----
-            TableLayoutPanel prog = MakeGrid();
-            prog.Margin = new Padding(4, 0, 4, 10);
-            prog.ColumnCount = 2;
-            prog.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            prog.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90f));
-            prog.RowCount = 2;
-            prog.RowStyles.Add(new RowStyle(SizeType.Absolute, 30f));
-            prog.RowStyles.Add(new RowStyle(SizeType.Absolute, 16f));
-
-            lblStep = MakeLabel("Waiting to start", new Font("Segoe UI Semibold", 10f), UI.Fg);
-            prog.Controls.Add(lblStep, 0, 0);
-
-            lblTime = MakeLabel("", new Font("Segoe UI", 10f), UI.Muted);
-            lblTime.TextAlign = ContentAlignment.MiddleRight;
-            prog.Controls.Add(lblTime, 1, 0);
-
-            bar = new SlimProgress();
-            bar.Dock = DockStyle.Fill;
-            bar.Margin = new Padding(0, 2, 0, 2);
-            bar.BackColor = UI.Bg;
-            prog.Controls.Add(bar, 0, 1);
-            prog.SetColumnSpan(bar, 2);
-
-            main.Controls.Add(prog, 0, 4);
-
-            // ----- log -----
-            Card logCard = new Card();
-            logCard.Dock = DockStyle.Fill;
-            logCard.BackColor = UI.Console;
-            logCard.Padding = new Padding(14, 12, 10, 10);
-            logCard.Margin = new Padding(0, 0, 0, 8);
-
-            log = new RichTextBox();
-            log.Dock = DockStyle.Fill;
-            log.BackColor = UI.Console;
-            log.ForeColor = UI.Fg;
-            log.BorderStyle = BorderStyle.None;
-            log.ReadOnly = true;
-            log.Font = new Font("Consolas", 9.5f);
-            log.ScrollBars = RichTextBoxScrollBars.Vertical;
-            log.HideSelection = false;
-            log.DetectUrls = false;
-            logCard.Controls.Add(log);
-            main.Controls.Add(logCard, 0, 5);
-
-            body.Controls.Add(main);
-
-            // ---------- footer ----------
-            Panel footer = new Panel();
-            footer.Dock = DockStyle.Bottom;
-            footer.Height = 74;
-            footer.BackColor = UI.Bg;
-            footer.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen p = new Pen(UI.CardBorder))
-                {
-                    e.Graphics.DrawLine(p, 0, 0, footer.Width, 0);
-                }
-            };
-
-            FlowLayoutPanel flow = new FlowLayoutPanel();
-            flow.Dock = DockStyle.Fill;
-            flow.FlowDirection = FlowDirection.RightToLeft;
-            flow.WrapContents = false;
-            flow.Padding = new Padding(24, 15, 24, 0);
-            flow.BackColor = UI.Bg;
-
-            btnRun = MakeButton("Install", UI.Accent, UI.AccentHover, 170);
-            btnRun.Margin = new Padding(10, 0, 0, 0);
-            btnCancel = MakeButton("Cancel", UI.Btn2, UI.Btn2Hover, 110);
-            btnCancel.Margin = new Padding(10, 0, 0, 0);
-            btnLog = MakeButton("Open log", UI.Btn2, UI.Btn2Hover, 120);
-            btnLog.Margin = new Padding(10, 0, 0, 0);
-            flow.Controls.Add(btnRun);
-            flow.Controls.Add(btnCancel);
-            flow.Controls.Add(btnLog);
-
-            btnDonate = MakeButton("coffee", Color.FromArgb(255, 196, 57), Color.FromArgb(255, 214, 110), 180);
-            btnDonate.ForeColor = Color.FromArgb(30, 24, 8);
-            btnDonate.Margin = new Padding(10, 0, 0, 0);
-            flow.Controls.Add(btnDonate);
-            footer.Controls.Add(flow);
-
-            // ---------- header ----------
-            header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 100;
-            header.BackColor = UI.Bg;
-            header.Paint += PaintHeader;
-
+            dashboard = new ScaledSurface(this, 1440, 900);
+            Panel root = dashboard.Canvas;
+            Panel stripe = new Panel { BackColor = UI.Accent };
+            dashboard.Put(root, stripe, 0, 0, 1440, 6);
+            dashboard.Label(root, "LEGION GO", 28, 17, 540, 52, 43, UI.Fg, true);
+            dashboard.Label(root, "AMD DRIVER CONTROL", 29, 68, 570, 32, 23, UI.Accent2, true);
+            dashboard.Label(root, "Installer  •  v" + AppUpdates.CurrentVersion.ToString(3), 912, 30, 276, 50, 22, UI.Muted, false);
             chip = new Chip();
-            chip.BackColor = UI.Bg;
-            chip.SetState("Ready", UI.Accent);
-            header.Controls.Add(chip);
-            header.Resize += delegate { PlaceChip(); };
+            chip.SetState("Ready", UI.Good);
+            dashboard.Put(root, chip, 1196, 27, 216, 56, 20, true);
 
-            // Fill control first, then the docked edges.
-            Controls.Add(body);
-            Controls.Add(footer);
-            Controls.Add(header);
+            Card rail = dashboard.Box(root, 24, 116, 233, 654);
+            dashboard.Label(rail, "CONTROL CENTER", 19, 20, 198, 40, 20, UI.Muted, true);
+            navButtons = new Button[3];
+            string[] names = { "Install", "Updates", "Activity" };
+            for (int i = 0; i < names.Length; i++)
+            {
+                int index = i;
+                Button b = dashboard.Button(rail, names[i], 15, 80 + i * 86, 203, 70, 24, false);
+                b.Click += delegate { SelectPage(index); };
+                navButtons[i] = b;
+            }
+            dashboard.Label(rail, "UPDATE STATUS", 19, 399, 198, 30, 18, UI.Muted, true);
+            lblDriverRail = dashboard.Label(rail, "Driver: checking", 19, 437, 195, 58, 21, UI.Muted, true);
+            lblAppRail = dashboard.Label(rail, "App: checking", 19, 503, 195, 58, 21, UI.Muted, true);
+            dashboard.Label(rail, "Unofficial community tool", 19, 586, 195, 47, 18, UI.Muted, false);
 
-            PlaceChip();
-            ResumeLayout(true);
+            pageHost = new Panel { BackColor = UI.Bg };
+            dashboard.Put(root, pageHost, 276, 116, 1136, 654);
+            pages = new Panel[3];
+            for (int i = 0; i < pages.Length; i++)
+            {
+                pages[i] = new Panel { BackColor = UI.Bg, Visible = false };
+                dashboard.Put(pageHost, pages[i], 0, 0, 1136, 654);
+            }
+
+            Panel install = pages[0];
+            dashboard.Label(install, "Driver installation", 0, 0, 1136, 49, 37, UI.Fg, true);
+            dashboard.Label(install, "Select your handheld, AMD package and installation mode.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            Card device = dashboard.Box(install, 0, 96, 684, 194);
+            dashboard.Label(device, "Target device", 22, 12, 640, 37, 27, UI.Fg, true);
+            lblDevCap = dashboard.Label(device, "Choose your device", 22, 51, 640, 34, 21, UI.Good, false);
+            cmbDevice = new ComboBox();
+            ScaledSurface.StyleCombo(cmbDevice);
+            cmbDevice.Items.Add("Legion Go 2 (Z2 Extreme)");
+            cmbDevice.Items.Add("Legion Go (Z1 / Z1 Extreme)");
+            cmbDevice.Items.Add("Legion Go S (Z2 Go / Z1 Extreme)");
+            cmbDevice.SelectedIndex = 0;
+            dashboard.Put(device, cmbDevice, 22, 88, 640, 55, 24, true);
+            lblDevHint = dashboard.Label(device, "", 22, 151, 640, 30, 20, UI.Muted, false);
+
+            Card source = dashboard.Box(install, 0, 306, 684, 218);
+            dashboard.Label(source, "AMD driver package", 22, 12, 640, 37, 27, UI.Fg, true);
+            txtPath = new TextBox { BorderStyle = BorderStyle.FixedSingle, BackColor = UI.Console, ForeColor = UI.Fg, AccessibleName = "AMD installer file" };
+            dashboard.Put(source, txtPath, 22, 52, 640, 43, 21);
+            btnBrowse = dashboard.Button(source, "Browse file", 22, 104, 309, 54, 22, false);
+            btnReleases = dashboard.Button(source, "AMD releases", 343, 104, 319, 54, 22, false);
+            lblHint = dashboard.Label(source, "", 22, 165, 640, 43, 18, UI.Muted, false);
+
+            Card mode = dashboard.Box(install, 702, 96, 434, 428);
+            dashboard.Label(mode, "Installation mode", 20, 12, 394, 37, 27, UI.Fg, true);
+            rbFull = ModeChoice(mode, "Full install", 54);
+            rbSoft = ModeChoice(mode, "AMD Software only", 112);
+            rbPatch = ModeChoice(mode, "Patch existing driver", 170);
+            rbRevert = ModeChoice(mode, "Revert patch", 228);
+            rbFull.Checked = true;
+            chkSoft = new CheckBox { Text = "Install AMD Software", AutoSize = false, ForeColor = UI.Fg, Cursor = Cursors.Hand };
+            chkForce = new CheckBox { Text = "Force reinstall", AutoSize = false, ForeColor = UI.Fg, Cursor = Cursors.Hand };
+            dashboard.Put(mode, chkSoft, 22, 286, 390, 40, 21);
+            dashboard.Put(mode, chkForce, 22, 326, 390, 40, 21);
+            dashboard.Label(mode, "Review the action before starting.", 22, 373, 390, 42, 19, UI.Muted, false);
+
+            Card summary = dashboard.Box(install, 0, 540, 1136, 114);
+            dashboard.Label(summary, "INSTALLED GRAPHICS DRIVER", 22, 9, 510, 28, 18, UI.Accent2, true);
+            lblInstalledSummary = dashboard.Label(summary, "Checking installed driver...", 22, 41, 510, 64, 21, UI.Fg, false);
+            dashboard.Label(summary, "SELECTED ACTION", 559, 9, 555, 28, 18, UI.Accent2, true);
+            lblModeInfo = dashboard.Label(summary, "", 559, 39, 555, 66, 19, UI.Fg, false);
+
+            Panel updates = pages[1];
+            dashboard.Label(updates, "Driver & app updates", 0, 0, 810, 49, 37, UI.Fg, true);
+            lblCheckState = dashboard.Label(updates, "Driver & app updates", 0, 49, 820, 32, 22, UI.Muted, false);
+            btnCheckUpdates = dashboard.Button(updates, "Check updates", 842, 5, 294, 67, 24, true);
+            Card graphics = dashboard.Box(updates, 0, 96, 1136, 304);
+            dashboard.Label(graphics, "Graphics driver", 24, 14, 1088, 40, 29, UI.Fg, true);
+            dashboard.Label(graphics, "INSTALLED", 24, 63, 524, 30, 19, UI.Accent2, true);
+            lblDriverVersion = dashboard.Label(graphics, "Installed driver: waiting for check", 24, 99, 524, 120, 25, UI.Fg, false);
+            dashboard.Label(graphics, "AVAILABLE FROM AMD", 572, 63, 540, 30, 19, UI.Accent2, true);
+            lblDriverUpdate = dashboard.Label(graphics, "AMD release: waiting for check", 572, 99, 540, 120, 25, UI.Fg, false);
+            dashboard.Label(graphics, "AMD release compatibility may vary.", 24, 230, 670, 55, 21, UI.Muted, false);
+            btnDriverUpdate = dashboard.Button(graphics, "Download driver", 798, 230, 314, 55, 23, true);
+
+            Card app = dashboard.Box(updates, 0, 416, 1136, 238);
+            dashboard.Label(app, "Installer application", 24, 14, 1088, 40, 29, UI.Fg, true);
+            lblAppUpdate = dashboard.Label(app, "App v" + AppUpdates.CurrentVersion.ToString(3) + " - waiting for check", 24, 63, 1088, 94, 25, UI.Fg, false);
+            dashboard.Label(app, "Stable GitHub releases", 24, 164, 690, 55, 21, UI.Muted, false);
+            btnAppUpdate = dashboard.Button(app, "Download app", 798, 164, 314, 55, 23, true);
+
+            Panel activity = pages[2];
+            dashboard.Label(activity, "Activity log", 0, 0, 580, 72, 37, UI.Fg, true);
+            btnLog = dashboard.Button(activity, "Open log", 638, 11, 222, 58, 23, false);
+            btnDonate = dashboard.Button(activity, "Buy me a coffee", 872, 11, 264, 58, 21, false);
+            Card console = dashboard.Box(activity, 0, 96, 1136, 558);
+            console.BackColor = UI.Console;
+            log = new RichTextBox { BackColor = UI.Console, ForeColor = UI.Fg, BorderStyle = BorderStyle.None, ReadOnly = true,
+                ScrollBars = RichTextBoxScrollBars.Vertical, HideSelection = false, DetectUrls = false };
+            dashboard.Put(console, log, 20, 18, 1096, 522, 21, false, "Consolas");
+
+            Card footer = dashboard.Box(root, 24, 786, 1388, 92);
+            lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
+            lblTime = dashboard.Label(footer, "", 686, 7, 116, 36, 21, UI.Muted, false);
+            lblTime.TextAlign = ContentAlignment.MiddleRight;
+            bar = new SlimProgress { BackColor = UI.Card };
+            dashboard.Put(footer, bar, 22, 54, 780, 15);
+            btnCancel = dashboard.Button(footer, "Cancel", 830, 14, 188, 64, 23, false);
+            btnRun = dashboard.Button(footer, "Install", 1030, 14, 336, 64, 27, true);
+            SelectPage(0);
+            BindTooltips();
+            dashboard.ApplyLayout();
         }
 
-        RadioButton MakeRadio(string text)
+        RadioButton ModeChoice(Control parent, string text, int y)
         {
-            RadioButton r = new RadioButton();
-            r.Text = text;
-            r.AutoSize = true;
-            r.ForeColor = UI.Fg;
-            r.Anchor = AnchorStyles.Left;
-            r.Margin = new Padding(0);
-            r.Cursor = Cursors.Hand;
-            return r;
+            RadioButton radio = new RadioButton { Text = text, AutoSize = false, Appearance = Appearance.Button,
+                FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleCenter, ForeColor = UI.Fg,
+                UseVisualStyleBackColor = false, Cursor = Cursors.Hand };
+            radio.FlatAppearance.BorderSize = 1;
+            radio.FlatAppearance.BorderColor = UI.CardBorder;
+            radio.FlatAppearance.MouseOverBackColor = UI.Btn2Hover;
+            radio.FlatAppearance.CheckedBackColor = UI.Accent;
+            radio.BackColor = UI.Btn2;
+            radio.CheckedChanged += delegate
+            {
+                radio.BackColor = radio.Checked ? UI.Accent : UI.Btn2;
+                radio.FlatAppearance.BorderColor = radio.Checked ? UI.Accent : UI.CardBorder;
+            };
+            dashboard.Put(parent, radio, 20, y, 394, 50, 22, true);
+            return radio;
         }
 
-        CheckBox MakeCheck(string text)
+        void SelectPage(int selected)
         {
-            CheckBox c = new CheckBox();
-            c.Text = text;
-            c.AutoSize = true;
-            c.ForeColor = UI.Fg;
-            c.Anchor = AnchorStyles.Left;
-            c.Margin = new Padding(0);
-            c.Cursor = Cursors.Hand;
-            return c;
+            if (pages == null || navButtons == null) return;
+            for (int i = 0; i < pages.Length; i++)
+            {
+                pages[i].Visible = i == selected;
+                bool active = i == selected;
+                navButtons[i].BackColor = active ? UI.Accent : UI.Btn2;
+                navButtons[i].FlatAppearance.MouseOverBackColor = active ? UI.AccentHover : UI.Btn2Hover;
+                navButtons[i].FlatAppearance.MouseDownBackColor = active ? UI.AccentHover : UI.Btn2Hover;
+                navButtons[i].AccessibleDescription = active ? "Selected view" : "Switch view";
+            }
+            pages[selected].BringToFront();
         }
 
-        void PlaceChip()
+        void BindTooltips()
         {
-            if (chip == null || header == null) return;
-            chip.Location = new Point(header.ClientSize.Width - chip.Width - 28, (header.ClientSize.Height - chip.Height) / 2);
+            detailTips = new ToolTip();
+            detailTips.AutoPopDelay = 15000;
+            detailTips.InitialDelay = 300;
+            detailTips.ReshowDelay = 100;
+            foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
+                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep })
+            {
+                Label item = label;
+                detailTips.SetToolTip(item, item.Text);
+                item.TextChanged += delegate { detailTips.SetToolTip(item, item.Text); };
+            }
+            lblDriverVersion.TextChanged += delegate { lblInstalledSummary.Text = lblDriverVersion.Text; };
+            lblHint.TextChanged += delegate { detailTips.SetToolTip(txtPath, txtPath.Text); };
+            txtPath.TextChanged += delegate { detailTips.SetToolTip(txtPath, txtPath.Text); };
         }
 
-        void PaintHeader(object sender, PaintEventArgs e)
+        void FitWindowToScreen()
         {
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float s = g.DpiX / 96f;
-            int bx = (int)(24 * s), by = (int)(24 * s), bs = (int)(52 * s);
-            Rectangle badge = new Rectangle(bx, by, bs, bs);
-            using (GraphicsPath p = UI.Round(badge, (int)(14 * s)))
-            using (LinearGradientBrush lb = new LinearGradientBrush(badge, UI.Accent, UI.Accent2, LinearGradientMode.ForwardDiagonal))
-            {
-                g.FillPath(lb, p);
-            }
-            using (Font bf = new Font("Segoe UI Semibold", 15f))
-            {
-                TextRenderer.DrawText(g, "G2", bf, badge, Color.White,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            }
-            int tx = bx + bs + (int)(18 * s);
-            using (Font tf = new Font("Segoe UI Semibold", 17f))
-            {
-                TextRenderer.DrawText(g, "Legion Go 2 Driver Installer", tf, new Point(tx, (int)(22 * s)), UI.Fg,
-                    TextFormatFlags.NoPadding);
-            }
-            using (Font sf = new Font("Segoe UI", 9.5f))
-            {
-                TextRenderer.DrawText(g, "Official AMD Adrenalin driver  \u00B7  Go 2 patch  \u00B7  AMD Software", sf,
-                    new Point(tx, (int)(56 * s)), UI.Muted, TextFormatFlags.NoPadding);
-            }
+            if (WindowState != FormWindowState.Normal) return;
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, wa.Width), Math.Min(MinimumSize.Height, wa.Height));
+            Size = new Size(Math.Min(Width, wa.Width), Math.Min(Height, wa.Height));
+            Location = new Point(Math.Max(wa.Left, Math.Min(Left, wa.Right - Width)),
+                Math.Max(wa.Top, Math.Min(Top, wa.Bottom - Height)));
         }
 
         // ------------------------------------------------------------ events / window glue
@@ -813,15 +763,7 @@ namespace LegionGo2Installer
 
             Shown += async delegate
             {
-                // Never let the window be bigger than the screen (small / scaled handheld displays).
-                Rectangle wa = Screen.FromControl(this).WorkingArea;
-                int w = Math.Min(Width, wa.Width);
-                int h = Math.Min(Height, wa.Height);
-                if (w != Width || h != Height)
-                {
-                    Size = new Size(w, h);
-                    Location = new Point(wa.Left + (wa.Width - w) / 2, wa.Top + (wa.Height - h) / 2);
-                }
+                FitWindowToScreen();
                 await CheckUpdatesAsync();
             };
 
@@ -842,7 +784,13 @@ namespace LegionGo2Installer
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
-            FormClosed += delegate { CleanupTemp(); };
+            FormClosed += delegate { CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FitWindowToScreen();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -945,6 +893,7 @@ namespace LegionGo2Installer
                 {
                     txtPath.Text = picker.DownloadedFile;
                     if (rbPatch.Checked || rbRevert.Checked) rbFull.Checked = true;
+                    SelectPage(0);
                 }
         }
 
@@ -1041,7 +990,7 @@ namespace LegionGo2Installer
 
         bool ValidatePathHint(bool strict)
         {
-            if (!NeedsInstaller()) return true;
+            if (!NeedsInstaller()) { lblHint.Text = "No AMD package is required for this action."; lblHint.ForeColor = UI.Muted; return true; }
             string p = txtPath.Text.Trim().Trim('"');
             if (p.Length == 0)
             {
@@ -1119,12 +1068,12 @@ namespace LegionGo2Installer
             if (idx >= 0)
             {
                 cmbDevice.SelectedIndex = idx;
-                lblDevCap.Text = "YOUR DEVICE  -  AUTO-DETECTED: " + cmbDevice.Items[idx].ToString().ToUpperInvariant() + "  (" + what + ")";
+                lblDevCap.Text = "Detected device  |  " + what;
                 lblDevCap.ForeColor = UI.Good;
             }
             else
             {
-                lblDevCap.Text = "YOUR DEVICE  -  NOT RECOGNISED (" + what + "), PLEASE PICK MANUALLY";
+                lblDevCap.Text = "Select your device manually  |  " + what;
                 lblDevCap.ForeColor = UI.Warn;
             }
             AppendLogDeferred = "Detected: " + what;
@@ -1151,10 +1100,10 @@ namespace LegionGo2Installer
             Mode m = CurrentMode();
             bool idle = !running && !downloadingApp;
 
-            cmbDevice.Enabled = idle;
+            cmbDevice.Enabled = idle && !checkingUpdates;
             lblDevHint.Text = go2
-                ? "Installs the official AMD driver and applies the Go 2 patch."
-                : "Installs the official AMD driver and adds your GPU to its allow-list (amdgcf.dat) to avoid Code 43. Experimental.";
+                ? "Go 2 patch"
+                : "Generic patch (experimental)";
             lblDevHint.ForeColor = go2 ? UI.Muted : UI.Warn;
             rbFull.Enabled = rbSoft.Enabled = idle;
             rbPatch.Enabled = rbRevert.Enabled = idle;
@@ -1163,6 +1112,21 @@ namespace LegionGo2Installer
             btnBrowse.Enabled = idle && NeedsInstaller();
             btnReleases.Enabled = idle && NeedsInstaller();
             btnCheckUpdates.Enabled = idle && !checkingUpdates;
+            lblCheckState.Text = checkingUpdates ? "Checking for updates..." : "Driver & app updates";
+            navButtons[1].Text = (driverUpdate != null && driverUpdate.Available) ||
+                (appUpdate != null && appUpdate.Available) ? "Update ready" : "Updates";
+            lblDriverRail.Text = driverUpdate == null ? (checkingUpdates ? "Driver: checking" : "Driver: check again") :
+                driverUpdate.Available ? "Driver update ready" : driverUpdate.Current ? "Driver up to date" :
+                driverUpdate.Potential ? "Possible driver update" : "See driver details";
+            lblDriverRail.ForeColor = driverUpdate == null ? UI.Muted :
+                (driverUpdate.Available || driverUpdate.Potential) ? UI.Warn : driverUpdate.Current ? UI.Good : UI.Muted;
+            lblAppRail.Text = appUpdate == null ? (checkingUpdates ? "App: checking" : "App: check again") :
+                appUpdate.Available ? "App update ready" :
+                appUpdate.Version == AppUpdates.CurrentVersion ? "App up to date" :
+                appUpdate.Version != null && appUpdate.Version < AppUpdates.CurrentVersion ? "Newer local build" : "See app details";
+            lblAppRail.ForeColor = appUpdate == null ? UI.Muted :
+                appUpdate.Available ? UI.Warn : appUpdate.Version == AppUpdates.CurrentVersion ? UI.Good : UI.Muted;
+
             btnDriverUpdate.Enabled = idle && !checkingUpdates && checkedDevice == cmbDevice.SelectedIndex &&
                 driverUpdate != null && driverUpdate.Releases != null && driverUpdate.Releases.Count > 0;
             btnAppUpdate.Enabled = idle && !checkingUpdates && appUpdate != null && appUpdate.Available;
@@ -1172,7 +1136,7 @@ namespace LegionGo2Installer
 
             btnRun.Enabled = idle;
             btnCancel.Enabled = running;
-            btnRun.BackColor = idle ? UI.Accent : Color.FromArgb(52, 62, 94);
+            btnRun.BackColor = idle ? UI.Accent : UI.Btn2;
             btnCancel.BackColor = running ? Color.FromArgb(120, 48, 52) : UI.Btn2;
             btnCancel.FlatAppearance.MouseOverBackColor = running ? Color.FromArgb(150, 58, 62) : UI.Btn2Hover;
 
@@ -1181,20 +1145,20 @@ namespace LegionGo2Installer
                 case Mode.Full:
                     btnRun.Text = "Install";
                     lblModeInfo.Text = go2
-                        ? "Verifies the installer's AMD signature, force-installs the official driver on the Legion Go 2 GPU, applies the Go 2 patch and registry settings, then installs AMD Software. Restart when it finishes."
-                        : "Verifies the installer's AMD signature, force-installs the official driver on the detected AMD GPU, adds that GPU to the driver's amdgcf.dat allow-list (fixes Code 43), then installs AMD Software. Restart when it finishes.";
+                        ? "Verify the signed AMD package, install the driver and Go 2 patch, and optionally install AMD Software. Restart required."
+                        : "Verify the signed AMD package, install the driver and generic Code 43 patch, and optionally install AMD Software. Restart required.";
                     break;
                 case Mode.SoftwareOnly:
                     btnRun.Text = "Install software";
-                    lblModeInfo.Text = "Installs only AMD Software (AMD Settings + DVR) from the installer. Handy after the restart, or if that step failed before.";
+                    lblModeInfo.Text = "Install only AMD Software from the selected package (use after restart or if this step failed).";
                     break;
                 case Mode.PatchOnly:
                     btnRun.Text = "Apply patch";
-                    lblModeInfo.Text = "Patches the driver that is already installed on the GPU (amdgcf.dat + registry values). Use it if you installed the driver yourself with Have Disk.";
+                    lblModeInfo.Text = "Patch the existing driver (amdgcf.dat and registry settings) without reinstalling it.";
                     break;
                 default:
                     btnRun.Text = "Revert patch";
-                    lblModeInfo.Text = "Restores the original amdgcf.dat and removes the registry values this tool added. Restart Windows afterwards.";
+                    lblModeInfo.Text = "Restore the original allow-list and remove the patch registry settings. Restart Windows.";
                     break;
             }
 
@@ -1249,6 +1213,7 @@ namespace LegionGo2Installer
 
             if (NeedsInstaller() && !ValidatePathHint(true))
             {
+                SelectPage(0);
                 txtPath.Focus();
                 return;
             }
@@ -1327,6 +1292,7 @@ namespace LegionGo2Installer
             }
 
             running = true;
+            SelectPage(2);
             cancelled = false;
             sawError = false;
             sawDone = false;
