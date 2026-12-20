@@ -74,6 +74,21 @@ CI builds and tests the exe on pushes (see `.github/workflows/main.yml`). The fi
 This modifies a graphics driver package on your system. Use at your own risk. Not affiliated with or
 endorsed by AMD or Lenovo. Create a restore point first.
 
+## Acknowledgments and Credits
+
+Special thanks to DontDoMuch and the contributors of the original LeGo AMD Graphics Driver Toolkit for their valuable work and contributions to the Legion Go community.
+
+* LeGo AMD Graphics Driver Toolkit
+* BYOF Finesse
+
+This project aims to contribute to the Legion Go community by improving accessibility, driver installation, and update management.
+
+The original LeGo AMD Graphics Driver Toolkit is distributed under the MIT License.
+
+Copyright (c) 2026 LeGo AMD Driver Toolkit contributors
+
+All applicable third-party copyright and license notices are respected. This project is independently maintained and is not officially affiliated with DontDoMuch, BYOF Finesse, AMD, or Lenovo.
+
 ## License
 
 MIT - see `LICENSE`.
