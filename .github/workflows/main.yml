@@ -11,14 +11,25 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Compile eGPU display helper
+        shell: cmd
+        run: |
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:eGPUDisplayFix.exe /win32manifest:eGPUDisplayFix.manifest /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll eGPUDisplayFix.cs
+          if errorlevel 1 exit /b 1
+      - name: Test eGPU adapter matching
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\eGPUDisplayFix.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "eGPU helper self-test failed" }
       - name: Compile
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /resource:LICENSE,License.txt /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /resource:eGPUDisplayFix.exe,EGpuDisplayFix.exe /resource:LICENSE,License.txt /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs DisplayFixManager.cs
+          if errorlevel 1 exit /b 1
       - name: Test update logic
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:LegionGo2Installer.UpdateTests /out:UpdateTests.exe /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs UpdateTests.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /main:LegionGo2Installer.UpdateTests /out:UpdateTests.exe /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs DisplayFixManager.cs UpdateTests.cs
           if errorlevel 1 exit /b 1
           UpdateTests.exe
       - name: Verify release tag matches app version
