@@ -744,11 +744,15 @@ namespace LegionGo2Installer
         {
             if (btnDisplayFixAuto == null) return;
             bool available = !running && !downloadingApp && !displayFixBusy;
-            btnDisplayFixAuto.Enabled = available && displayFixState != null
-                && (!displayFixState.Enabled || (displayFixState.HelperPresent && !displayFixState.LegacyAlways));
-            btnDisplayFixDisable.Enabled = available; // also permits cleanup of a partially installed helper
-            btnDisplayFixRestoreMpo.Enabled = available && displayFixState != null
-                && !displayFixState.Enabled && displayFixState.CanRestoreMpo;
+            bool known = displayFixState != null;
+            // A leftover file or task must be cleaned up before re-enabling.
+            bool configured = known && (displayFixState.Enabled || displayFixState.HelperPresent);
+            btnDisplayFixAuto.Enabled = available && known && !configured;
+            btnDisplayFixDisable.Enabled = available && known && configured;
+            btnDisplayFixAuto.BackColor = btnDisplayFixAuto.Enabled ? UI.Accent : UI.CardBorder;
+            btnDisplayFixDisable.BackColor = btnDisplayFixDisable.Enabled ? UI.Btn2 : UI.CardBorder;
+            btnDisplayFixRestoreMpo.Enabled = available && known
+                && !configured && displayFixState.CanRestoreMpo;
         }
 
         void ShowDisplayFixState()
@@ -759,8 +763,11 @@ namespace LegionGo2Installer
                 lblDisplayFixMpo.Text = "MPO configuration: unavailable";
                 return;
             }
-            bool needsCleanup = displayFixState.Enabled && (!displayFixState.HelperPresent || displayFixState.LegacyAlways);
-            lblDisplayFixState.Text = !displayFixState.Enabled ? "Startup task: not configured"
+            bool needsCleanup = displayFixState.Enabled
+                ? !displayFixState.HelperPresent || displayFixState.LegacyAlways
+                : displayFixState.HelperPresent;
+            lblDisplayFixState.Text = !displayFixState.Enabled
+                ? (displayFixState.HelperPresent ? "Helper file remains; disable helper first." : "Startup task: not configured")
                 : !displayFixState.HelperPresent ? "Helper missing. Check security history and disable helper."
                 : displayFixState.LegacyAlways ? "Previous always-on task: disable helper first."
                 : "Startup task: configured (automatic RX detection)";
