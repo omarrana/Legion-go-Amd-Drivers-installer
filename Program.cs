@@ -458,7 +458,7 @@ namespace LegionGo2Installer
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
-        Button btnDisplayFixAuto, btnDisplayFixAlways, btnDisplayFixDisable, btnDisplayFixRestoreMpo;
+        Button btnDisplayFixAuto, btnDisplayFixDisable, btnDisplayFixRestoreMpo;
         Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
         DisplayFixManager.State displayFixState;
         bool displayFixBusy;
@@ -663,10 +663,9 @@ namespace LegionGo2Installer
             Card helper = dashboard.Box(displayFix, 0, 96, 1136, 256);
             dashboard.Label(helper, "Background display helper", 24, 14, 1088, 40, 29, UI.Fg, true);
             lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 60, 1088, 39, 23, UI.Accent2, true);
-            dashboard.Label(helper, "A nearly invisible one-pixel overlay starts at sign-in and stays above the game. Automatic mode activates when an AMD Radeon RX adapter is detected.", 24, 107, 1088, 76, 22, UI.Muted, false);
-            btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 190, 362, 54, 22, true);
-            btnDisplayFixAlways = dashboard.Button(helper, "Enable always on", 398, 190, 362, 54, 22, false);
-            btnDisplayFixDisable = dashboard.Button(helper, "Disable helper", 772, 190, 340, 54, 22, false);
+            dashboard.Label(helper, "The optional helper starts at sign-in. Its nearly invisible one-pixel overlay activates only when an AMD Radeon RX adapter is detected.", 24, 107, 1088, 76, 22, UI.Muted, false);
+            btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 190, 538, 54, 22, true);
+            btnDisplayFixDisable = dashboard.Button(helper, "Disable helper", 574, 190, 538, 54, 22, false);
 
             Card mpo = dashboard.Box(displayFix, 0, 368, 1136, 286);
             dashboard.Label(mpo, "Windows composition (MPO)", 24, 12, 1088, 39, 27, UI.Fg, true);
@@ -745,7 +744,8 @@ namespace LegionGo2Installer
         {
             if (btnDisplayFixAuto == null) return;
             bool available = !running && !downloadingApp && !displayFixBusy;
-            btnDisplayFixAuto.Enabled = btnDisplayFixAlways.Enabled = available;
+            btnDisplayFixAuto.Enabled = available && displayFixState != null
+                && (!displayFixState.Enabled || (displayFixState.HelperPresent && !displayFixState.LegacyAlways));
             btnDisplayFixDisable.Enabled = available; // also permits cleanup of a partially installed helper
             btnDisplayFixRestoreMpo.Enabled = available && displayFixState != null
                 && !displayFixState.Enabled && displayFixState.CanRestoreMpo;
@@ -759,10 +759,12 @@ namespace LegionGo2Installer
                 lblDisplayFixMpo.Text = "MPO configuration: unavailable";
                 return;
             }
-            lblDisplayFixState.Text = displayFixState.Enabled
-                ? (displayFixState.Always ? "Startup task: configured (always on)" : "Startup task: configured (automatic RX detection)")
-                : "Startup task: not configured";
-            lblDisplayFixState.ForeColor = displayFixState.Enabled ? UI.Good : UI.Muted;
+            bool needsCleanup = displayFixState.Enabled && (!displayFixState.HelperPresent || displayFixState.LegacyAlways);
+            lblDisplayFixState.Text = !displayFixState.Enabled ? "Startup task: not configured"
+                : !displayFixState.HelperPresent ? "Helper missing. Check security history and disable helper."
+                : displayFixState.LegacyAlways ? "Previous always-on task: disable helper first."
+                : "Startup task: configured (automatic RX detection)";
+            lblDisplayFixState.ForeColor = needsCleanup ? UI.Warn : displayFixState.Enabled ? UI.Good : UI.Muted;
             lblDisplayFixMpo.Text = displayFixState.MpoDisabled
                 ? "MPO registry: disabled (OverlayTestMode = 5; restart may be pending)"
                 : "MPO registry: not disabled";
@@ -793,19 +795,19 @@ namespace LegionGo2Installer
             }
         }
 
-        async Task EnableDisplayFixAsync(bool always)
+        async Task EnableDisplayFixAsync()
         {
             if (displayFixBusy || running || downloadingApp) return;
             try
             {
                 bool mpoAlreadyDisabled = DisplayFixManager.IsMpoDisabled();
                 string prompt = "Install the embedded background helper and configure automatic Windows sign-in startup? "
-                    + (always ? "The overlay will remain active even without an RX GPU." : "The overlay activates only when a Radeon RX adapter is detected.")
+                    + "The overlay activates only when a Radeon RX adapter is detected."
                     + (mpoAlreadyDisabled ? "" : "\n\nThis also changes the system-wide MPO registry setting. The previous value is saved, and Windows must be restarted.");
                 if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 await RunDisplayFixAsync(delegate
                 {
-                    bool changed = DisplayFixManager.Enable(always);
+                    bool changed = DisplayFixManager.Enable();
                     return changed ? "Helper enabled. Restart Windows to apply the MPO change."
                         : "Helper enabled. Disable other overlays and test fullscreen gaming.";
                 });
@@ -875,8 +877,7 @@ namespace LegionGo2Installer
             btnRun.Click += delegate { StartRun(); };
             btnCancel.Click += delegate { CancelRun(); };
             btnLog.Click += delegate { OpenLog(); };
-            btnDisplayFixAuto.Click += async delegate { await EnableDisplayFixAsync(false); };
-            btnDisplayFixAlways.Click += async delegate { await EnableDisplayFixAsync(true); };
+            btnDisplayFixAuto.Click += async delegate { await EnableDisplayFixAsync(); };
             btnDisplayFixDisable.Click += async delegate
             {
                 await RunDisplayFixAsync(delegate

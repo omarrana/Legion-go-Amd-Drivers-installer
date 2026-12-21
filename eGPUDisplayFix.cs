@@ -18,9 +18,7 @@ namespace LegionGoDisplayFix
             using (var mutex = new Mutex(true, @"Local\LegionGoEGPUDisplayFix.v1", out first))
             {
                 if (!first) return 0;
-                bool always = Array.Exists(args, a =>
-                    string.Equals(a, "--always", StringComparison.OrdinalIgnoreCase));
-                using (var context = new OverlayContext(always))
+                using (var context = new OverlayContext())
                     Application.Run(context);
                 mutex.ReleaseMutex();
             }
@@ -89,7 +87,6 @@ namespace LegionGoDisplayFix
 
     internal sealed class OverlayContext : ApplicationContext
     {
-        private readonly bool always;
         private readonly OverlayForm overlay;
         private readonly System.Windows.Forms.Timer displayTimer;
         private readonly System.Threading.Timer deviceTimer;
@@ -97,9 +94,8 @@ namespace LegionGoDisplayFix
         private int scanning;
         private volatile bool stopping;
 
-        internal OverlayContext(bool always)
+        internal OverlayContext()
         {
-            this.always = always;
             overlay = new OverlayForm();
             displayTimer = new System.Windows.Forms.Timer();
             displayTimer.Interval = 100;
@@ -108,13 +104,12 @@ namespace LegionGoDisplayFix
 
             // Device detection is asynchronous so it cannot block the display timer.
             // RX-branded AMD adapters are treated as the eGPU on a Legion Go.
-            if (!always)
-                deviceTimer = new System.Threading.Timer(Scan, null, 0, 5000);
+            deviceTimer = new System.Threading.Timer(Scan, null, 0, 5000);
         }
 
         private void UpdateOverlay(object sender, EventArgs e)
         {
-            if (always || detected)
+            if (detected)
             {
                 if (!overlay.Visible) overlay.Show();
                 overlay.KeepOnTop();
@@ -154,7 +149,6 @@ namespace LegionGoDisplayFix
             catch (Exception)
             {
                 // A failed WMI query is not proof of disconnection: preserve last result.
-                // Always-on mode is available if automatic identification fails.
             }
             finally
             {

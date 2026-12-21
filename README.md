@@ -57,12 +57,14 @@ No AMD driver files are distributed within this repository.
 The **eGPU fix** view provides an optional workaround for an AMD eGPU rendering a game to the handheld's internal screen that freezes or goes black in fullscreen. The original PowerShell prototype was tested successfully on a Legion Go 2 Z2 Extreme + RX 9070 XT; the packaged helper and other hardware combinations require validation.
 
 1. Disable any earlier standalone display-fix helper (Setup.cmd, option 3).
-2. Open **eGPU fix** and choose **Enable automatic**. If Windows reports an unusual adapter name, choose **Enable always on** instead.
+2. Open **eGPU fix**. If an earlier always-on task is configured, choose **Disable helper** first. Choose **Enable automatic** to opt in to Radeon RX detection.
 3. Restart Windows if the application has changed the MPO registry configuration. Close other performance overlays, then test fullscreen and touchscreen input on the internal display.
 
-The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% transparent window and reasserts its topmost position every 100 ms. It does not inject into games or collect telemetry. Automatic mode checks for a functioning PCI AMD Radeon RX adapter every 5 seconds; this is a handheld-oriented detection heuristic, not a universal external-GPU detector. The helper is installed in Program Files and launched at sign-in through a least-privilege interactive task, so the main installer does not need to stay open.
+The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% transparent window and reasserts its topmost position every 100 ms. It does not inject into games or collect telemetry. The helper checks for a functioning PCI AMD Radeon RX adapter every 5 seconds; this is a handheld-oriented detection heuristic, not a universal external-GPU detector. The helper is installed in Program Files and launched at sign-in through a least-privilege interactive task, so the main installer does not need to stay open.
 
 **Disable helper** removes the helper and its startup task. A separate **Restore saved MPO** action restores only a value changed and backed up by this toolkit, after the helper is disabled. Pre-existing MPO settings are not silently reverted. MPO is a system-wide presentation setting; a restart is required after changes.
+
+**Security notice:** If security software detects or quarantines the helper, leave it quarantined, disable its startup task, and report the exact detection and filename for investigation. Do not add an antivirus exclusion or restore a flagged file without verification.
 
 This is a workaround, not a permanent Windows/AMD driver fix. Use safe shutdown procedures when connecting or disconnecting OCuLink.
 

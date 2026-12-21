@@ -36,7 +36,8 @@ namespace LegionGo2Installer
         internal sealed class State
         {
             internal bool Enabled;
-            internal bool Always;
+            internal bool LegacyAlways;
+            internal bool HelperPresent;
             internal bool MpoDisabled;
             internal bool CanRestoreMpo;
         }
@@ -48,7 +49,8 @@ namespace LegionGo2Installer
             return new State
             {
                 Enabled = exists,
-                Always = exists && xml.IndexOf("--always", StringComparison.OrdinalIgnoreCase) >= 0,
+                LegacyAlways = exists && xml.IndexOf("--always", StringComparison.OrdinalIgnoreCase) >= 0,
+                HelperPresent = File.Exists(HelperPath),
                 MpoDisabled = IsMpoDisabled(),
                 CanRestoreMpo = HasMpoBackup()
             };
@@ -145,11 +147,14 @@ namespace LegionGo2Installer
             }
         }
 
-        internal static bool Enable(bool always)
+        internal static bool Enable()
         {
             CheckStandalone();
             string existingXml;
             bool existingTask = TaskExists(out existingXml);
+            if (existingTask && (!File.Exists(HelperPath) ||
+                existingXml.IndexOf("--always", StringComparison.OrdinalIgnoreCase) >= 0))
+                throw new InvalidOperationException("Disable the previous helper task before enabling automatic mode. If security software quarantined the helper, review the detection before enabling it again.");
             bool mpoChanged = false;
             try
             {
@@ -158,7 +163,7 @@ namespace LegionGo2Installer
                 StopHelper();
                 ExtractHelper();
                 mpoChanged = EnsureMpoDisabled();
-                RegisterTask(always);
+                RegisterTask();
                 RunChecked("/Run /TN " + Quote(TaskName));
                 return mpoChanged;
             }
@@ -249,9 +254,9 @@ namespace LegionGo2Installer
         private static string Quote(string s) { return "\"" + s + "\""; }
         private static string Xml(string s) { return SecurityElement.Escape(s); }
 
-        private static void RegisterTask(bool always)
+        private static void RegisterTask()
         {
-            string mode = always ? "--always" : "--auto";
+            const string mode = "--auto";
             string xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?>" +
                 "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
                 "<RegistrationInfo><Description>Optional Legion Go AMD eGPU internal-display workaround.</Description></RegistrationInfo>" +
