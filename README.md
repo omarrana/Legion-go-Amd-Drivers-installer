@@ -21,7 +21,7 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 
 - Automatic GPU and device detection.
 - Installed AMD graphics driver version detection.
-- Automatic AMD driver update checks.
+- Automatic AMD driver update checks and a popup for confirmed newer drivers.
 - Download official AMD Adrenalin installers.
 - Automatic GitHub application update checks.
 - AMD digital signature verification.
@@ -29,6 +29,7 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 - Backup and restore functionality.
 - Optional AMD Software installation.
 - Live installation progress and logging.
+- Optional AMD eGPU internal-display freeze workaround (experimental).
 
 ## Handheld-friendly interface
 
@@ -45,6 +46,20 @@ https://youtu.be/cJt9rMV_WdU?is=Q5Ss15IQCmKhGRpH
 
 No AMD driver files are distributed within this repository.
 
+## AMD eGPU Internal Display Fix (experimental)
+
+The **eGPU fix** view provides an optional workaround for an AMD eGPU rendering a game to the handheld's internal screen that freezes or goes black in fullscreen. The original PowerShell prototype was tested successfully on a Legion Go 2 Z2 Extreme + RX 9070 XT; the packaged helper and other hardware combinations require validation.
+
+1. Disable any earlier standalone display-fix helper (Setup.cmd, option 3).
+2. Open **eGPU fix** and choose **Enable automatic**. If Windows reports an unusual adapter name, choose **Enable always on** instead.
+3. Restart Windows if the application has changed the MPO registry configuration. Close other performance overlays, then test fullscreen and touchscreen input on the internal display.
+
+The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% transparent window and reasserts its topmost position every 100 ms. It does not inject into games or collect telemetry. Automatic mode checks for a functioning PCI AMD Radeon RX adapter every 5 seconds; this is a handheld-oriented detection heuristic, not a universal external-GPU detector. The helper is installed in Program Files and launched at sign-in through a least-privilege interactive task, so the main installer does not need to stay open.
+
+**Disable helper** removes the helper and its startup task. A separate **Restore saved MPO** action restores only a value changed and backed up by this toolkit, after the helper is disabled. Pre-existing MPO settings are not silently reverted. MPO is a system-wide presentation setting; a restart is required after changes.
+
+This is a workaround, not a permanent Windows/AMD driver fix. Use safe shutdown procedures when connecting or disconnecting OCuLink.
+
 ## Automatic Updates
 
 The application automatically checks the following on startup:
@@ -53,7 +68,7 @@ The application automatically checks the following on startup:
 - Latest available AMD Adrenalin release.
 - Latest stable application release on GitHub.
 
-The **Check updates** button allows you to repeat these checks manually.
+The **Check updates** button allows you to repeat these checks manually. When a confirmed newer AMD driver is found, the installer displays the installed and available versions and offers to open the Updates view. The popup appears once per release per app session.
 
 Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 

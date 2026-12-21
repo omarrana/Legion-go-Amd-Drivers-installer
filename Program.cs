@@ -458,8 +458,13 @@ namespace LegionGo2Installer
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
+        Button btnDisplayFixAuto, btnDisplayFixAlways, btnDisplayFixDisable, btnDisplayFixRestoreMpo;
+        Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
+        DisplayFixManager.State displayFixState;
+        bool displayFixBusy;
         Label lblDriverVersion, lblDriverUpdate, lblAppUpdate;
         DriverUpdate driverUpdate;
+        readonly HashSet<string> notifiedDriverReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AppUpdate appUpdate;
         bool checkingUpdates, downloadingApp;
         int checkedDevice = -1;
@@ -531,13 +536,13 @@ namespace LegionGo2Installer
 
             Card rail = dashboard.Box(root, 24, 116, 233, 654);
             dashboard.Label(rail, "CONTROL CENTER", 19, 20, 198, 40, 20, UI.Muted, true);
-            navButtons = new Button[3];
-            string[] names = { "Install", "Updates", "Activity" };
+            navButtons = new Button[4];
+            string[] names = { "Install", "Updates", "Activity", "eGPU fix" };
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
-                Button b = dashboard.Button(rail, names[i], 15, 80 + i * 86, 203, 70, 24, false);
-                b.Click += delegate { SelectPage(index); };
+                Button b = dashboard.Button(rail, names[i], 15, 80 + i * 75, 203, 61, 24, false);
+                b.Click += async delegate { SelectPage(index); if (index == 3) await RefreshDisplayFixAsync(); };
                 navButtons[i] = b;
             }
             dashboard.Label(rail, "UPDATE STATUS", 19, 399, 198, 30, 18, UI.Muted, true);
@@ -547,7 +552,7 @@ namespace LegionGo2Installer
 
             pageHost = new Panel { BackColor = UI.Bg };
             dashboard.Put(root, pageHost, 276, 116, 1136, 654);
-            pages = new Panel[3];
+            pages = new Panel[4];
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i] = new Panel { BackColor = UI.Bg, Visible = false };
@@ -625,6 +630,25 @@ namespace LegionGo2Installer
                 ScrollBars = RichTextBoxScrollBars.Vertical, HideSelection = false, DetectUrls = false };
             dashboard.Put(console, log, 20, 18, 1096, 522, 21, false, "Consolas");
 
+            Panel displayFix = pages[3];
+            dashboard.Label(displayFix, "AMD eGPU internal display", 0, 0, 1136, 49, 37, UI.Fg, true);
+            dashboard.Label(displayFix, "Optional workaround for internal-screen fullscreen freezes.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            Card helper = dashboard.Box(displayFix, 0, 96, 1136, 256);
+            dashboard.Label(helper, "Background display helper", 24, 14, 1088, 40, 29, UI.Fg, true);
+            lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 60, 1088, 39, 23, UI.Accent2, true);
+            dashboard.Label(helper, "A nearly invisible one-pixel overlay starts at sign-in and stays above the game. Automatic mode activates when an AMD Radeon RX adapter is detected.", 24, 107, 1088, 76, 22, UI.Muted, false);
+            btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 190, 362, 54, 22, true);
+            btnDisplayFixAlways = dashboard.Button(helper, "Enable always on", 398, 190, 362, 54, 22, false);
+            btnDisplayFixDisable = dashboard.Button(helper, "Disable helper", 772, 190, 340, 54, 22, false);
+
+            Card mpo = dashboard.Box(displayFix, 0, 368, 1136, 286);
+            dashboard.Label(mpo, "Windows composition (MPO)", 24, 12, 1088, 39, 27, UI.Fg, true);
+            lblDisplayFixMpo = dashboard.Label(mpo, "MPO configuration: checking", 24, 54, 1088, 36, 22, UI.Accent2, true);
+            dashboard.Label(mpo, "Enabling the fix requires MPO disabled. If necessary, the tool backs up the old setting and requests a restart. Disable the helper before restoring a value changed by this tool.", 24, 97, 1088, 79, 21, UI.Muted, false);
+            lblDisplayFixResult = dashboard.Label(mpo, "Overlay prototype verified on Go 2 + RX 9070 XT; other combinations and this packaged helper need testing.", 24, 183, 1088, 40, 19, UI.Muted, false);
+            btnDisplayFixRestoreMpo = dashboard.Button(mpo, "Restore saved MPO", 733, 229, 379, 45, 20, false);
+            dashboard.Label(mpo, "No game injection. No third-party overlay required.", 24, 228, 695, 48, 19, UI.Muted, false);
+
             Card footer = dashboard.Box(root, 24, 786, 1388, 92);
             lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
             lblTime = dashboard.Label(footer, "", 686, 7, 116, 36, 21, UI.Muted, false);
@@ -679,7 +703,7 @@ namespace LegionGo2Installer
             detailTips.InitialDelay = 300;
             detailTips.ReshowDelay = 100;
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
-                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep })
+                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult })
             {
                 Label item = label;
                 detailTips.SetToolTip(item, item.Text);
@@ -688,6 +712,114 @@ namespace LegionGo2Installer
             lblDriverVersion.TextChanged += delegate { lblInstalledSummary.Text = lblDriverVersion.Text; };
             lblHint.TextChanged += delegate { detailTips.SetToolTip(txtPath, txtPath.Text); };
             txtPath.TextChanged += delegate { detailTips.SetToolTip(txtPath, txtPath.Text); };
+        }
+
+        void UpdateDisplayFixControls()
+        {
+            if (btnDisplayFixAuto == null) return;
+            bool available = !running && !downloadingApp && !displayFixBusy;
+            btnDisplayFixAuto.Enabled = btnDisplayFixAlways.Enabled = available;
+            btnDisplayFixDisable.Enabled = available; // also permits cleanup of a partially installed helper
+            btnDisplayFixRestoreMpo.Enabled = available && displayFixState != null
+                && !displayFixState.Enabled && displayFixState.CanRestoreMpo;
+        }
+
+        void ShowDisplayFixState()
+        {
+            if (displayFixState == null)
+            {
+                lblDisplayFixState.Text = "Startup task status: unavailable";
+                lblDisplayFixMpo.Text = "MPO configuration: unavailable";
+                return;
+            }
+            lblDisplayFixState.Text = displayFixState.Enabled
+                ? (displayFixState.Always ? "Startup task: configured (always on)" : "Startup task: configured (automatic RX detection)")
+                : "Startup task: not configured";
+            lblDisplayFixState.ForeColor = displayFixState.Enabled ? UI.Good : UI.Muted;
+            lblDisplayFixMpo.Text = displayFixState.MpoDisabled
+                ? "MPO registry: disabled (OverlayTestMode = 5; restart may be pending)"
+                : "MPO registry: not disabled";
+            lblDisplayFixMpo.ForeColor = displayFixState.MpoDisabled ? UI.Good : UI.Warn;
+        }
+
+        async Task RefreshDisplayFixAsync()
+        {
+            if (displayFixBusy) return;
+            displayFixBusy = true;
+            UpdateUi();
+            try
+            {
+                displayFixState = await Task.Run(delegate { return DisplayFixManager.ReadState(); });
+                ShowDisplayFixState();
+            }
+            catch (Exception ex)
+            {
+                displayFixState = null;
+                ShowDisplayFixState();
+                lblDisplayFixResult.Text = "Could not read configuration: " + ex.Message;
+                lblDisplayFixResult.ForeColor = UI.Warn;
+            }
+            finally
+            {
+                displayFixBusy = false;
+                UpdateUi();
+            }
+        }
+
+        async Task EnableDisplayFixAsync(bool always)
+        {
+            if (displayFixBusy || running || downloadingApp) return;
+            try
+            {
+                bool mpoAlreadyDisabled = DisplayFixManager.IsMpoDisabled();
+                string prompt = "Install the embedded background helper and configure automatic Windows sign-in startup? "
+                    + (always ? "The overlay will remain active even without an RX GPU." : "The overlay activates only when a Radeon RX adapter is detected.")
+                    + (mpoAlreadyDisabled ? "" : "\n\nThis also changes the system-wide MPO registry setting. The previous value is saved, and Windows must be restarted.");
+                if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                await RunDisplayFixAsync(delegate
+                {
+                    bool changed = DisplayFixManager.Enable(always);
+                    return changed ? "Helper enabled. Restart Windows to apply the MPO change."
+                        : "Helper enabled. Disable other overlays and test fullscreen gaming.";
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        async Task RunDisplayFixAsync(Func<string> action)
+        {
+            if (displayFixBusy || running || downloadingApp) return;
+            displayFixBusy = true;
+            lblDisplayFixResult.Text = "Working...";
+            lblDisplayFixResult.ForeColor = UI.Muted;
+            UpdateUi();
+            try
+            {
+                string message = await Task.Run(action);
+                lblDisplayFixResult.Text = message;
+                lblDisplayFixResult.ForeColor = UI.Good;
+                AppendLog(message, UI.Good);
+            }
+            catch (Exception ex)
+            {
+                lblDisplayFixResult.Text = "Display fix: " + ex.Message;
+                lblDisplayFixResult.ForeColor = UI.Bad;
+                AppendLog(lblDisplayFixResult.Text, UI.Bad);
+                MessageBox.Show(this, lblDisplayFixResult.Text, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            // The .NET Framework compiler used by the project is C# 5:
+            // await is not permitted inside a catch/finally block.
+            try { displayFixState = await Task.Run(delegate { return DisplayFixManager.ReadState(); }); }
+            catch { displayFixState = null; }
+            finally
+            {
+                ShowDisplayFixState();
+                displayFixBusy = false;
+                UpdateUi();
+            }
         }
 
         void FitWindowToScreen()
@@ -716,6 +848,27 @@ namespace LegionGo2Installer
             btnRun.Click += delegate { StartRun(); };
             btnCancel.Click += delegate { CancelRun(); };
             btnLog.Click += delegate { OpenLog(); };
+            btnDisplayFixAuto.Click += async delegate { await EnableDisplayFixAsync(false); };
+            btnDisplayFixAlways.Click += async delegate { await EnableDisplayFixAsync(true); };
+            btnDisplayFixDisable.Click += async delegate
+            {
+                await RunDisplayFixAsync(delegate
+                {
+                    DisplayFixManager.Disable();
+                    return "Helper stopped and removed. MPO was not changed.";
+                });
+            };
+            btnDisplayFixRestoreMpo.Click += async delegate
+            {
+                if (MessageBox.Show(this, "Restore the original system-wide MPO setting saved by this tool? A Windows restart is required if the value changes.", Text,
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                await RunDisplayFixAsync(delegate
+                {
+                    return DisplayFixManager.RestoreMpo()
+                        ? "Saved MPO setting restored. Restart Windows."
+                        : "MPO was changed outside this tool; the current value was preserved.";
+                });
+            };
             btnDonate.Click += delegate
             {
                 try
@@ -777,10 +930,10 @@ namespace LegionGo2Installer
 
             FormClosing += delegate(object s, FormClosingEventArgs e)
             {
-                if (running || downloadingApp)
+                if (running || downloadingApp || displayFixBusy)
                 {
                     e.Cancel = true;
-                    MessageBox.Show(this, downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
+                    MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU display-fix operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
@@ -843,6 +996,28 @@ namespace LegionGo2Installer
                 checkingUpdates = false;
                 if (!IsDisposed) UpdateUi();
             }
+            NotifyDriverUpdate(device, generation);
+        }
+
+        void NotifyDriverUpdate(int device, int generation)
+        {
+            // Prompt only for a confirmed newer release, not an ambiguous version match.
+            if (!CanShowDriverResult(device, generation) || !Visible || !Enabled ||
+                downloadingApp || displayFixBusy || checkedDevice != device ||
+                driverUpdate == null || !driverUpdate.Available || driverUpdate.Releases == null ||
+                driverUpdate.Releases.Count == 0) return;
+
+            string latest = Convert.ToString(driverUpdate.Releases[0].Version);
+            if (string.IsNullOrWhiteSpace(latest) || !notifiedDriverReleases.Add(latest)) return;
+            string installed = driverUpdate.MatchedRelease == null ? driverUpdate.Installed.Description : Convert.ToString(driverUpdate.MatchedRelease);
+            string message = "A newer AMD Adrenalin driver is available!\n\n" +
+                "Installed: " + installed + "\n" +
+                "Available: " + latest + "\n\n" +
+                "Driver availability does not guarantee handheld compatibility.\n" +
+                "Open the Updates view to review the available release?";
+            if (MessageBox.Show(this, message, "AMD driver update available", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                SelectPage(1);
         }
 
         async Task CheckAppAsync()
@@ -1098,7 +1273,8 @@ namespace LegionGo2Installer
         {
             bool go2 = IsGo2();
             Mode m = CurrentMode();
-            bool idle = !running && !downloadingApp;
+            bool idle = !running && !downloadingApp && !displayFixBusy;
+            UpdateDisplayFixControls();
 
             cmbDevice.Enabled = idle && !checkingUpdates;
             lblDevHint.Text = go2
