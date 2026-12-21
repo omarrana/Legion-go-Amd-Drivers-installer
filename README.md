@@ -13,6 +13,16 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.5
+
+- **New name and interface:** Legion Go Control Center, with a new logo and handheld-friendly dashboard.
+- **AMD driver notifications:** automatic startup checks show a popup when a confirmed newer driver is available or the installed driver is up to date.
+- **Experimental AMD eGPU display fix:** an opt-in automatic Radeon RX helper for internal-screen fullscreen freezes, with no always-on mode.
+- **One-click enable/disable:** the active configuration determines which button is available. Enable applies the MPO workaround and starts the helper; Disable and restore removes the helper and restores MPO.
+- **Restart prompts:** Windows restart confirmation appears only when the MPO registry setting changes.
+
+[Download the latest release](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases/latest).
+
 ## Supported Devices
 
 | Device | Status |
@@ -27,7 +37,7 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 
 - Automatic GPU and device detection.
 - Installed AMD graphics driver version detection.
-- Automatic AMD driver update checks and a popup for confirmed newer drivers.
+- Automatic AMD driver update checks with notifications for confirmed newer and current drivers.
 - Download official AMD Adrenalin installers.
 - Automatic GitHub application update checks.
 - AMD digital signature verification.
@@ -64,7 +74,7 @@ The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% 
 
 **Enable automatic** enables the helper and the MPO workaround together. **Disable and restore** removes the helper and its startup task, and restores the recorded MPO value. If no original value was saved, the confirmation explains that the existing DWORD `OverlayTestMode=5` override will be removed to return Windows to defaults. Other registry values and externally changed MPO values are preserved. The buttons reflect the current configuration; a restart prompt appears only if MPO changes.
 
-**Security notice:** If security software detects or quarantines the helper, leave it quarantined, disable its startup task, and report the exact detection and filename for investigation. Do not add an antivirus exclusion or restore a flagged file without verification.
+**Security notice:** Earlier v1.0.5 test builds received a Microsoft Defender behavior alert. The cause has not been independently confirmed. The installer is unsigned and uses administrator privileges for driver management; the optional helper uses a sign-in task and changes Windows display composition settings. If security software detects or quarantines the installer or helper, leave the file quarantined and report the exact detection, filename and release version via GitHub Issues. Do not disable antivirus protection, add exclusions or restore a flagged file without verification.
 
 This is a workaround, not a permanent Windows/AMD driver fix. Use safe shutdown procedures when connecting or disconnecting OCuLink.
 
