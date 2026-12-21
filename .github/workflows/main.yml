@@ -24,7 +24,7 @@ jobs:
       - name: Compile
         shell: cmd
         run: |
-          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /resource:eGPUDisplayFix.exe,EGpuDisplayFix.exe /resource:LICENSE,License.txt /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs DisplayFixManager.cs
+          "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /out:LegionGo2-Installer.exe /win32manifest:app.manifest /win32icon:app.ico /resource:Install-LegionGo2-From-Installer.ps1,Installer.ps1 /resource:eGPUDisplayFix.exe,EGpuDisplayFix.exe /resource:logo.png,ControlCenterLogo.png /resource:LICENSE,License.txt /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.Web.Extensions.dll Program.cs AmdReleasePicker.cs Updates.cs AssemblyInfo.cs DisplayFixManager.cs
           if errorlevel 1 exit /b 1
       - name: Test update logic
         shell: cmd
