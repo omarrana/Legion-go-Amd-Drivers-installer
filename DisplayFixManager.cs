@@ -61,7 +61,7 @@ namespace LegionGo2Installer
             using (RegistryKey k = Registry.LocalMachine.OpenSubKey(MpoPath))
             {
                 object raw = k == null ? null : k.GetValue(MpoValue);
-                return raw is int && (int)raw == 5;
+                return raw is int && (int)raw == 5 && k.GetValueKind(MpoValue) == RegistryValueKind.DWord;
             }
         }
 
@@ -78,9 +78,9 @@ namespace LegionGo2Installer
             using (RegistryKey k = Registry.LocalMachine.CreateSubKey(MpoPath))
             {
                 object original = k.GetValue(MpoValue);
-                if (original is int && (int)original == 5) return false;
                 if (original != null && (!(original is int) || k.GetValueKind(MpoValue) != RegistryValueKind.DWord))
                     throw new InvalidOperationException("OverlayTestMode has a non-DWORD value. It was left unchanged.");
+                if (original is int && (int)original == 5) return false;
 
                 using (RegistryKey s = Registry.CurrentUser.CreateSubKey(StatePath))
                 {
@@ -99,8 +99,8 @@ namespace LegionGo2Installer
             }
         }
 
-        // Restore only a value changed by this feature; preserve external edits.
-        internal static bool RestoreMpo()
+        // Restore the saved target; preserve unrelated external edits.
+        private static bool RestoreMpo()
         {
             using (RegistryKey s = Registry.CurrentUser.OpenSubKey(StatePath, true))
             {
@@ -114,7 +114,7 @@ namespace LegionGo2Installer
                 using (RegistryKey k = Registry.LocalMachine.CreateSubKey(MpoPath))
                 {
                     object current = k.GetValue(MpoValue);
-                    if (current is int && (int)current == 5)
+                    if (current is int && (int)current == 5 && k.GetValueKind(MpoValue) == RegistryValueKind.DWord)
                     {
                         if (kind == 0) k.DeleteValue(MpoValue, false);
                         else k.SetValue(MpoValue, (int)previous, RegistryValueKind.DWord);
@@ -180,17 +180,30 @@ namespace LegionGo2Installer
             }
         }
 
-        internal static void Disable()
+        internal static bool Disable()
         {
             string xml;
-            if (TaskExists(out xml))
+            bool hadTask = TaskExists(out xml);
+            bool hadHelper = hadTask || File.Exists(HelperPath);
+            // The Disable confirmation explicitly authorizes removing an existing
+            // MPO-disable override when no original value was saved. Record its
+            // default restore target first, so a failed cleanup remains retryable.
+            if (hadHelper && !HasMpoBackup() && IsMpoDisabled())
+            {
+                using (RegistryKey s = Registry.CurrentUser.CreateSubKey(StatePath))
+                {
+                    s.DeleteValue("MpoBackupValue", false);
+                    s.SetValue("MpoBackupKind", 0, RegistryValueKind.DWord);
+                }
+            }
+            if (hadTask)
             {
                 EndTask();
                 DeleteTask();
             }
             StopHelper();
             if (File.Exists(HelperPath)) File.Delete(HelperPath);
-            // MPO remains untouched unless the user chooses Restore MPO.
+            return HasMpoBackup() && RestoreMpo();
         }
 
         private static void ExtractHelper()

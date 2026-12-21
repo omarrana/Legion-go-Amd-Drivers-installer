@@ -458,7 +458,7 @@ namespace LegionGo2Installer
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
-        Button btnDisplayFixAuto, btnDisplayFixDisable, btnDisplayFixRestoreMpo;
+        Button btnDisplayFixAuto, btnDisplayFixDisable;
         Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
         DisplayFixManager.State displayFixState;
         bool displayFixBusy;
@@ -665,15 +665,14 @@ namespace LegionGo2Installer
             lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 60, 1088, 39, 23, UI.Accent2, true);
             dashboard.Label(helper, "The optional helper starts at sign-in. Its nearly invisible one-pixel overlay activates only when an AMD Radeon RX adapter is detected.", 24, 107, 1088, 76, 22, UI.Muted, false);
             btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 190, 538, 54, 22, true);
-            btnDisplayFixDisable = dashboard.Button(helper, "Disable helper", 574, 190, 538, 54, 22, false);
+            btnDisplayFixDisable = dashboard.Button(helper, "Disable and restore", 574, 190, 538, 54, 22, false);
 
             Card mpo = dashboard.Box(displayFix, 0, 368, 1136, 286);
             dashboard.Label(mpo, "Windows composition (MPO)", 24, 12, 1088, 39, 27, UI.Fg, true);
             lblDisplayFixMpo = dashboard.Label(mpo, "MPO configuration: checking", 24, 54, 1088, 36, 22, UI.Accent2, true);
-            dashboard.Label(mpo, "Enabling the fix requires MPO disabled. If necessary, the tool backs up the old setting and requests a restart. Disable the helper before restoring a value changed by this tool.", 24, 97, 1088, 79, 21, UI.Muted, false);
+            dashboard.Label(mpo, "Enable applies the MPO workaround and starts the helper. Disable removes the helper and restores the saved MPO setting (or Windows defaults). Restart if the MPO setting changes.", 24, 97, 1088, 79, 21, UI.Muted, false);
             lblDisplayFixResult = dashboard.Label(mpo, "Overlay prototype verified on Go 2 + RX 9070 XT; other combinations and this packaged helper need testing.", 24, 183, 1088, 40, 19, UI.Muted, false);
-            btnDisplayFixRestoreMpo = dashboard.Button(mpo, "Restore saved MPO", 733, 229, 379, 45, 20, false);
-            dashboard.Label(mpo, "No game injection. No third-party overlay required.", 24, 228, 695, 48, 19, UI.Muted, false);
+            dashboard.Label(mpo, "No game injection. No third-party overlay required.", 24, 228, 1088, 48, 19, UI.Muted, false);
 
             Card footer = dashboard.Box(root, 24, 786, 1388, 92);
             lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
@@ -746,13 +745,11 @@ namespace LegionGo2Installer
             bool available = !running && !downloadingApp && !displayFixBusy;
             bool known = displayFixState != null;
             // A leftover file or task must be cleaned up before re-enabling.
-            bool configured = known && (displayFixState.Enabled || displayFixState.HelperPresent);
+            bool configured = known && (displayFixState.Enabled || displayFixState.HelperPresent || displayFixState.CanRestoreMpo);
             btnDisplayFixAuto.Enabled = available && known && !configured;
             btnDisplayFixDisable.Enabled = available && known && configured;
             btnDisplayFixAuto.BackColor = btnDisplayFixAuto.Enabled ? UI.Accent : UI.CardBorder;
             btnDisplayFixDisable.BackColor = btnDisplayFixDisable.Enabled ? UI.Btn2 : UI.CardBorder;
-            btnDisplayFixRestoreMpo.Enabled = available && known
-                && !configured && displayFixState.CanRestoreMpo;
         }
 
         void ShowDisplayFixState()
@@ -765,9 +762,9 @@ namespace LegionGo2Installer
             }
             bool needsCleanup = displayFixState.Enabled
                 ? !displayFixState.HelperPresent || displayFixState.LegacyAlways
-                : displayFixState.HelperPresent;
+                : displayFixState.HelperPresent || displayFixState.CanRestoreMpo;
             lblDisplayFixState.Text = !displayFixState.Enabled
-                ? (displayFixState.HelperPresent ? "Helper file remains; disable helper first." : "Startup task: not configured")
+                ? (needsCleanup ? "Cleanup or MPO restoration pending; choose Disable and restore." : "Startup task: not configured")
                 : !displayFixState.HelperPresent ? "Helper missing. Check security history and disable helper."
                 : displayFixState.LegacyAlways ? "Previous always-on task: disable helper first."
                 : "Startup task: configured (automatic RX detection)";
@@ -812,16 +809,56 @@ namespace LegionGo2Installer
                     + "The overlay activates only when a Radeon RX adapter is detected."
                     + (mpoAlreadyDisabled ? "" : "\n\nThis also changes the system-wide MPO registry setting. The previous value is saved, and Windows must be restarted.");
                 if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                bool changed = false;
                 await RunDisplayFixAsync(delegate
                 {
-                    bool changed = DisplayFixManager.Enable();
-                    return changed ? "Helper enabled. Restart Windows to apply the MPO change."
-                        : "Helper enabled. Disable other overlays and test fullscreen gaming.";
+                    changed = DisplayFixManager.Enable();
+                    return changed ? "Fix enabled. Restart Windows to apply the MPO change."
+                        : "Fix enabled. Disable other overlays and test fullscreen gaming.";
                 });
+                if (changed) PromptMpoRestart();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        async Task DisableDisplayFixAsync()
+        {
+            if (displayFixBusy || running || downloadingApp || !btnDisplayFixDisable.Enabled) return;
+            string prompt = "Disable the eGPU display fix, remove the startup helper and restore MPO?\n\n"
+                + "The saved MPO configuration will be restored. If no original setting was saved, the existing MPO disable override will be removed to return Windows to defaults. A restart is required if MPO changes.";
+            if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            bool changed = false;
+            await RunDisplayFixAsync(delegate
+            {
+                changed = DisplayFixManager.Disable();
+                return changed ? "Fix disabled. MPO restored; restart Windows."
+                    : "Fix disabled. No MPO registry change was needed.";
+            });
+            if (changed) PromptMpoRestart();
+        }
+
+        void PromptMpoRestart()
+        {
+            if (IsDisposed) return;
+            if (MessageBox.Show(this, "Windows must restart to apply the MPO change. Save any open work first.\n\nRestart now?",
+                "Restart required", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Could not request a restart. Please restart Windows manually.\n" + ex.Message,
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 
@@ -885,25 +922,7 @@ namespace LegionGo2Installer
             btnCancel.Click += delegate { CancelRun(); };
             btnLog.Click += delegate { OpenLog(); };
             btnDisplayFixAuto.Click += async delegate { await EnableDisplayFixAsync(); };
-            btnDisplayFixDisable.Click += async delegate
-            {
-                await RunDisplayFixAsync(delegate
-                {
-                    DisplayFixManager.Disable();
-                    return "Helper stopped and removed. MPO was not changed.";
-                });
-            };
-            btnDisplayFixRestoreMpo.Click += async delegate
-            {
-                if (MessageBox.Show(this, "Restore the original system-wide MPO setting saved by this tool? A Windows restart is required if the value changes.", Text,
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                await RunDisplayFixAsync(delegate
-                {
-                    return DisplayFixManager.RestoreMpo()
-                        ? "Saved MPO setting restored. Restart Windows."
-                        : "MPO was changed outside this tool; the current value was preserved.";
-                });
-            };
+            btnDisplayFixDisable.Click += async delegate { await DisableDisplayFixAsync(); };
             btnDonate.Click += delegate
             {
                 try
@@ -952,7 +971,7 @@ namespace LegionGo2Installer
             Shown += async delegate
             {
                 FitWindowToScreen();
-                await CheckUpdatesAsync();
+                await CheckUpdatesAsync(true);
             };
 
             clock = new Timer();
@@ -1002,7 +1021,7 @@ namespace LegionGo2Installer
 
         // ------------------------------------------------------------ update checks
 
-        async Task CheckUpdatesAsync()
+        async Task CheckUpdatesAsync(bool startup = false)
         {
             if (checkingUpdates || running || downloadingApp) return;
             checkingUpdates = true;
@@ -1031,20 +1050,30 @@ namespace LegionGo2Installer
                 checkingUpdates = false;
                 if (!IsDisposed) UpdateUi();
             }
-            NotifyDriverUpdate(device, generation);
+            NotifyDriverUpdate(device, generation, startup);
         }
 
-        void NotifyDriverUpdate(int device, int generation)
+        void NotifyDriverUpdate(int device, int generation, bool startup)
         {
-            // Prompt only for a confirmed newer release, not an ambiguous version match.
+            // Give startup feedback only for a confirmed driver comparison.
             if (!CanShowDriverResult(device, generation) || !Visible || !Enabled ||
                 downloadingApp || displayFixBusy || checkedDevice != device ||
-                driverUpdate == null || !driverUpdate.Available || driverUpdate.Releases == null ||
+                driverUpdate == null || driverUpdate.Releases == null ||
                 driverUpdate.Releases.Count == 0) return;
 
+            bool currentAtStartup = startup && driverUpdate.Current && !driverUpdate.Available && !driverUpdate.Potential;
+            if (!driverUpdate.Available && !currentAtStartup) return;
             string latest = Convert.ToString(driverUpdate.Releases[0].Version);
-            if (string.IsNullOrWhiteSpace(latest) || !notifiedDriverReleases.Add(latest)) return;
+            if (string.IsNullOrWhiteSpace(latest) || driverUpdate.Installed == null) return;
             string installed = driverUpdate.MatchedRelease == null ? driverUpdate.Installed.Description : Convert.ToString(driverUpdate.MatchedRelease);
+            if (currentAtStartup)
+            {
+                MessageBox.Show(this, "Your AMD graphics driver is up to date!\n\nInstalled: " + installed
+                    + "\nLatest AMD release: " + latest, "AMD driver up to date",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (!driverUpdate.Available || !notifiedDriverReleases.Add(latest)) return;
             string message = "A newer AMD Adrenalin driver is available!\n\n" +
                 "Installed: " + installed + "\n" +
                 "Available: " + latest + "\n\n" +

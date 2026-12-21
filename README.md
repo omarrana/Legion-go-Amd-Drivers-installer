@@ -57,12 +57,12 @@ No AMD driver files are distributed within this repository.
 The **eGPU fix** view provides an optional workaround for an AMD eGPU rendering a game to the handheld's internal screen that freezes or goes black in fullscreen. The original PowerShell prototype was tested successfully on a Legion Go 2 Z2 Extreme + RX 9070 XT; the packaged helper and other hardware combinations require validation.
 
 1. Disable any earlier standalone display-fix helper (Setup.cmd, option 3).
-2. Open **eGPU fix**. If an earlier always-on task is configured, choose **Disable helper** first. Choose **Enable automatic** to opt in to Radeon RX detection.
-3. Restart Windows if the application has changed the MPO registry configuration. Close other performance overlays, then test fullscreen and touchscreen input on the internal display.
+2. Open **eGPU fix**. If an earlier always-on task is configured, choose **Disable and restore** first. Choose **Enable automatic** to opt in to Radeon RX detection.
+3. If the MPO registry setting changes, the application asks whether to restart Windows. Save open work before restarting. Close other performance overlays, then test fullscreen and touchscreen input on the internal display.
 
 The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% transparent window and reasserts its topmost position every 100 ms. It does not inject into games or collect telemetry. The helper checks for a functioning PCI AMD Radeon RX adapter every 5 seconds; this is a handheld-oriented detection heuristic, not a universal external-GPU detector. The helper is installed in Program Files and launched at sign-in through a least-privilege interactive task, so the main installer does not need to stay open.
 
-**Disable helper** removes the helper and its startup task. A separate **Restore saved MPO** action restores only a value changed and backed up by this toolkit, after the helper is disabled. Pre-existing MPO settings are not silently reverted. MPO is a system-wide presentation setting; a restart is required after changes.
+**Enable automatic** enables the helper and the MPO workaround together. **Disable and restore** removes the helper and its startup task, and restores the recorded MPO value. If no original value was saved, the confirmation explains that the existing DWORD `OverlayTestMode=5` override will be removed to return Windows to defaults. Other registry values and externally changed MPO values are preserved. The buttons reflect the current configuration; a restart prompt appears only if MPO changes.
 
 **Security notice:** If security software detects or quarantines the helper, leave it quarantined, disable its startup task, and report the exact detection and filename for investigation. Do not add an antivirus exclusion or restore a flagged file without verification.
 
@@ -76,7 +76,7 @@ The application automatically checks the following on startup:
 - Latest available AMD Adrenalin release.
 - Latest stable application release on GitHub.
 
-The **Check updates** button allows you to repeat these checks manually. When a confirmed newer AMD driver is found, the installer displays the installed and available versions and offers to open the Updates view. The popup appears once per release per app session.
+The **Check updates** button allows you to repeat these checks manually. When a confirmed newer AMD driver is found, the installer displays the installed and available versions and offers to open the Updates view. The popup appears once per release per app session. At startup, a confirmed current AMD driver also shows an up-to-date popup; ambiguous matches and failed checks do not claim the driver is current.
 
 Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 
