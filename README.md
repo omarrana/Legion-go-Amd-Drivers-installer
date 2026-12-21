@@ -1,7 +1,13 @@
 
-# Legion Go AMD Driver Installer (GUI)
+<p align="center">
+  <img src="logo.png" alt="Legion Go Control Center logo" width="144">
+</p>
 
-A Windows GUI that installs the **official AMD Adrenalin driver** on Lenovo Legion handhelds and addresses the **Code 43** error caused by the GPU missing from the driver's `amdgcf.dat` allow-list.
+# Legion Go Control Center
+
+An unofficial Windows control center for Lenovo Legion Go handhelds. It manages **official AMD Adrenalin drivers**, updates and the experimental **eGPU internal-display fix**, and addresses the **Code 43** error caused by the GPU missing from the driver's `amdgcf.dat` allow-list.
+
+Formerly Legion Go AMD Driver Installer. The repository URL and `LegionGo2-Installer.exe` filename remain unchanged for compatibility with existing updates.
 
 The application wraps an embedded PowerShell script and provides installation progress and live logging.
 
@@ -33,7 +39,7 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 
 ## Handheld-friendly interface
 
-Version 1.0.4 introduces a completely redesigned, Legion-inspired command center: a graphite gaming theme, red actions, cyan status labels, larger touch controls, and separate **Install**, **Updates**, and **Activity** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
+Legion Go Control Center uses a graphite theme, red actions, cyan status labels, an original logo, larger touch controls, and separate **Install**, **Updates**, **Activity**, and **eGPU fix** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
 
 ## Installation
 https://youtu.be/cJt9rMV_WdU?is=Q5Ss15IQCmKhGRpH

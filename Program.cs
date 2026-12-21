@@ -39,7 +39,7 @@ namespace LegionGo2Installer
                 if (!admin)
                 {
                     MessageBox.Show("This tool needs administrator rights. Right-click the exe and choose \"Run as administrator\".",
-                        "Legion Go 2 Driver Installer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        "Legion Go Control Center", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -495,7 +495,7 @@ namespace LegionGo2Installer
         public MainForm()
         {
             AutoScaleMode = AutoScaleMode.None;
-            Text = "Legion Go Driver Installer  v" + AppUpdates.CurrentVersion.ToString(3);
+            Text = "Legion Go Control Center  v" + AppUpdates.CurrentVersion.ToString(3);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = UI.Bg;
             ForeColor = UI.Fg;
@@ -519,6 +519,24 @@ namespace LegionGo2Installer
 
         // ------------------------------------------------------------ UI construction
 
+        Image LoadBrandLogo()
+        {
+            // Clone the decoded bitmap before disposing its resource stream.
+            try
+            {
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ControlCenterLogo.png"))
+                {
+                    if (stream != null)
+                    {
+                        using (Image image = Image.FromStream(stream))
+                            return new Bitmap(image);
+                    }
+                }
+            }
+            catch { }
+            return Icon == null ? null : Icon.ToBitmap();
+        }
+
         // A single, pixel-scaled canvas. Windows Forms autoscaling is disabled
         // because mixing font/DPI scaling with fixed table rows clipped controls.
         void BuildUi()
@@ -527,9 +545,18 @@ namespace LegionGo2Installer
             Panel root = dashboard.Canvas;
             Panel stripe = new Panel { BackColor = UI.Accent };
             dashboard.Put(root, stripe, 0, 0, 1440, 6);
-            dashboard.Label(root, "LEGION GO", 28, 17, 540, 52, 43, UI.Fg, true);
-            dashboard.Label(root, "AMD DRIVER CONTROL", 29, 68, 570, 32, 23, UI.Accent2, true);
-            dashboard.Label(root, "Installer  •  v" + AppUpdates.CurrentVersion.ToString(3), 912, 30, 276, 50, 22, UI.Muted, false);
+            PictureBox logo = new PictureBox
+            {
+                Image = LoadBrandLogo(),
+                SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = UI.Bg,
+                AccessibleName = "Legion Go Control Center logo"
+            };
+            logo.Disposed += delegate { if (logo.Image != null) logo.Image.Dispose(); };
+            dashboard.Put(root, logo, 23, 16, 86, 86);
+            dashboard.Label(root, "LEGION GO CONTROL CENTER", 119, 17, 765, 52, 38, UI.Fg, true);
+            dashboard.Label(root, "AMD DRIVERS  •  eGPU  •  DISPLAY", 121, 68, 750, 32, 22, UI.Accent2, true);
+            dashboard.Label(root, "v" + AppUpdates.CurrentVersion.ToString(3), 1020, 30, 170, 50, 22, UI.Muted, false);
             chip = new Chip();
             chip.SetState("Ready", UI.Good);
             dashboard.Put(root, chip, 1196, 27, 216, 56, 20, true);
