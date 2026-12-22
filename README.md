@@ -13,6 +13,12 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.6 (in development)
+
+- **Update & Restart:** after confirmation, the portable application verifies the newer GitHub release, performs Windows attachment security checks, and replaces its own executable at its existing path.
+- The previous executable is retained temporarily as `.update-backup` and removed after the newer application starts. If replacement or restart fails, the previous version remains recoverable.
+- For v1.0.5 and earlier, upgrade once manually: close the old application and replace it with the v1.0.6 executable when released. The in-place updater takes effect for later releases.
+
 ## What's new in v1.0.5
 
 - **New name and interface:** Legion Go Control Center, with a new logo and handheld-friendly dashboard.
@@ -90,7 +96,9 @@ The **Check updates** button allows you to repeat these checks manually. When a 
 
 Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 
-Updates are not installed automatically without user interaction.
+From v1.0.6 onward, select **Update & Restart** and confirm the replacement. The app validates the downloaded release digest, file size, assembly identity and version, passes the download through the Windows Attachment Manager, then reopens the same executable path. No separate versioned executable is kept on success. A temporary previous-version backup is retained until the new app starts. If the file is in a temporary, unsupported or locked location, or Windows blocks the update, do not bypass protections; use a permanent local folder and download the official release manually if appropriate. The app does not update the GPU driver or eGPU settings as part of an app update.
+
+Updates are not installed automatically without user interaction. The executable is unsigned; the GitHub digest verifies integrity against the release metadata, not an independent publisher signature.
 
 The AMD release list is obtained from the RX 9070 XT driver pages. Availability of a driver does not guarantee compatibility with every handheld device.
 

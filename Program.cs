@@ -23,27 +23,49 @@ namespace LegionGo2Installer
         static void Main()
         {
             bool created;
+            AppUpdate restart = null;
+            string restartPath = null;
             using (Mutex m = new Mutex(true, "LegionGo2DriverInstaller.GUI", out created))
             {
                 if (!created) return;
-
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-
-                bool admin = false;
                 try
                 {
-                    admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-                }
-                catch { }
-                if (!admin)
-                {
-                    MessageBox.Show("This tool needs administrator rights. Right-click the exe and choose \"Run as administrator\".",
-                        "Legion Go Control Center", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
 
-                Application.Run(new MainForm());
+                    bool admin = false;
+                    try
+                    {
+                        admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+                    }
+                    catch { }
+                    if (!admin)
+                    {
+                        MessageBox.Show("This tool needs administrator rights. Right-click the exe and choose \"Run as administrator\".",
+                            "Legion Go Control Center", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    using (var form = new MainForm())
+                    {
+                        Application.Run(form);
+                        restart = form.PendingAppRestart;
+                        restartPath = form.PendingAppRestartPath;
+                    }
+                }
+                finally { m.ReleaseMutex(); }
+            }
+
+            // Relaunch only after the old UI is closed and the single-instance mutex is released.
+            if (restart != null)
+            {
+                try { AppUpdates.RestartInstalled(restart, restartPath); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("The new version could not be opened. The previous application is retained in the .update-backup file. "
+                        + "Check Windows Security if an alert appeared. Do not restore or run a quarantined file.\n\n" + ex.Message,
+                        "Legion Go Control Center", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
         }
     }
@@ -466,6 +488,8 @@ namespace LegionGo2Installer
         DriverUpdate driverUpdate;
         readonly HashSet<string> notifiedDriverReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AppUpdate appUpdate;
+        internal AppUpdate PendingAppRestart { get; private set; }
+        internal string PendingAppRestartPath { get; private set; }
         bool checkingUpdates, downloadingApp;
         int checkedDevice = -1;
         int driverGeneration;
@@ -645,7 +669,7 @@ namespace LegionGo2Installer
             dashboard.Label(app, "Installer application", 24, 14, 1088, 40, 29, UI.Fg, true);
             lblAppUpdate = dashboard.Label(app, "App v" + AppUpdates.CurrentVersion.ToString(3) + " - waiting for check", 24, 63, 1088, 94, 25, UI.Fg, false);
             dashboard.Label(app, "Stable GitHub releases", 24, 164, 690, 55, 21, UI.Muted, false);
-            btnAppUpdate = dashboard.Button(app, "Download app", 798, 164, 314, 55, 23, true);
+            btnAppUpdate = dashboard.Button(app, "Update && Restart", 798, 164, 314, 55, 23, true);
 
             Panel activity = pages[2];
             dashboard.Label(activity, "Activity log", 0, 0, 580, 72, 37, UI.Fg, true);
@@ -971,7 +995,10 @@ namespace LegionGo2Installer
             Shown += async delegate
             {
                 FitWindowToScreen();
-                await CheckUpdatesAsync(true);
+                // Only remove a known previous application after the new UI starts.
+                string backupWarning = await Task.Run(() => AppUpdates.CleanupPrevious(Application.ExecutablePath));
+                if (!string.IsNullOrEmpty(backupWarning) && !IsDisposed) AppendLog(backupWarning, UI.Warn);
+                if (!IsDisposed) await CheckUpdatesAsync(true);
             };
 
             clock = new Timer();
@@ -1138,7 +1165,8 @@ namespace LegionGo2Installer
 
         async Task DownloadAppAsync()
         {
-            if (running || downloadingApp || appUpdate == null || !appUpdate.Available) return;
+            if (running || downloadingApp || checkingUpdates || displayFixBusy ||
+                appUpdate == null || !appUpdate.Available) return;
             AppUpdate update = appUpdate;
             if (!update.CanDownload)
             {
@@ -1146,43 +1174,60 @@ namespace LegionGo2Installer
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
                 return;
             }
-            string destination;
-            using (var dialog = new SaveFileDialog())
-            {
-                dialog.Title = "Save updated installer";
-                dialog.InitialDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-                dialog.FileName = "LegionGo2-Installer-v" + update.Version.ToString(3) + ".exe";
-                dialog.Filter = "Windows executable (*.exe)|*.exe";
-                dialog.OverwritePrompt = false;
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                destination = dialog.FileName;
-            }
+
+            string executable = Application.ExecutablePath;
+            if (MessageBox.Show(this, "Update Legion Go Control Center to v" + update.Version.ToString(3)
+                + "?\n\nThis replaces the current executable in place and reopens the application. No driver or eGPU settings are changed."
+                + "\n\nCurrent file: " + executable
+                + "\n\nThe release is unsigned. Windows security checks remain enabled.",
+                "Update and restart", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
             downloadingApp = true;
             UpdateUi();
             lblAppUpdate.Text = "Downloading app update...";
-            IProgress<string> progress = new Progress<string>(message => lblAppUpdate.Text = message);
+            IProgress<string> progress = new Progress<string>(message => {
+                if (!IsDisposed) lblAppUpdate.Text = message;
+            });
+            string stage = null;
+            bool installed = false;
+            bool ownsStage = false;
             try
             {
-                await Task.Run(() => AppUpdates.Download(update, destination,
+                stage = AppUpdates.CreateStagingPath(executable);
+                await Task.Run(() => AppUpdates.Download(update, stage,
                     (done, total) => progress.Report("Downloading app: " + (100 * done / total) + "%")));
-                lblAppUpdate.Text = "App update saved and SHA-256 verified.";
+                ownsStage = true;
+                lblAppUpdate.Text = "Verifying update with Windows security...";
+                // Use the Windows Attachment Manager on the UI thread, including any required prompt.
+                AppUpdates.CheckDownloadedAttachment(update, stage, Handle);
+                await Task.Run(() => AppUpdates.InstallInPlace(update, executable, stage));
+                installed = true;
+                PendingAppRestart = update;
+                PendingAppRestartPath = executable;
+                lblAppUpdate.Text = "App updated. Restarting...";
                 lblAppUpdate.ForeColor = UI.Good;
-                AppendLog("Updated app downloaded to " + destination, UI.Good);
-                MessageBox.Show(this, "The new app was downloaded and verified against GitHub's SHA-256 digest.\nClose this installer and run the downloaded EXE manually:\n" + destination,
-                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
-                lblAppUpdate.Text = "App download failed - " + ex.Message;
+                lblAppUpdate.Text = "App update failed - " + ex.Message;
                 lblAppUpdate.ForeColor = UI.Warn;
                 AppendLog(lblAppUpdate.Text, UI.Warn);
-                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message + "\n\nReview Windows Security if a file was blocked. "
+                    + "If needed, download the official release in your browser and replace the old app after closing it.",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
+                // Only remove a stage that this download successfully created.
+                if (ownsStage && stage != null && File.Exists(stage))
+                {
+                    try { File.Delete(stage); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                }
                 downloadingApp = false;
-                UpdateUi();
+                if (!IsDisposed) UpdateUi();
             }
+            if (installed) Close();
         }
 
         // ------------------------------------------------------------ installer selection
@@ -1370,7 +1415,7 @@ namespace LegionGo2Installer
             btnDriverUpdate.Enabled = idle && !checkingUpdates && checkedDevice == cmbDevice.SelectedIndex &&
                 driverUpdate != null && driverUpdate.Releases != null && driverUpdate.Releases.Count > 0;
             btnAppUpdate.Enabled = idle && !checkingUpdates && appUpdate != null && appUpdate.Available;
-            btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Download app";
+            btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Update && Restart";
             txtPath.ReadOnly = !(idle && NeedsInstaller());
             txtPath.ForeColor = (idle && NeedsInstaller()) ? UI.Fg : UI.Muted;
 

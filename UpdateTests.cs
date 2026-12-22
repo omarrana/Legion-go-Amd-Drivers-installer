@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Diagnostics;
+using System.CodeDom.Compiler;
+using Microsoft.CSharp;
+using System.Security.Cryptography;
 
 namespace LegionGo2Installer
 {
@@ -58,9 +63,112 @@ namespace LegionGo2Installer
             }
         }
 
+        static void AssertThrows(Action action, string message)
+        {
+            bool failed = false;
+            try { action(); } catch { failed = true; }
+            Assert(failed, message);
+        }
+
+        static string Hash(string path)
+        {
+            using (var file = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "");
+        }
+
+        static void CompileFixture(string path, Version version, bool wait)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using (var compiler = new CSharpCodeProvider())
+            {
+                var parameters = new CompilerParameters {
+                    GenerateExecutable = true,
+                    OutputAssembly = path,
+                    CompilerOptions = "/platform:x64"
+                };
+                string source = "[assembly: System.Reflection.AssemblyVersion(\"" + version + "\")] " +
+                    "class Fixture { static void Main() { " + (wait ? "System.Threading.Thread.Sleep(12000);" : "") + " } }";
+                var result = compiler.CompileAssemblyFromSource(parameters, source);
+                Assert(!result.Errors.HasErrors, "Local updater test fixture must compile.");
+            }
+        }
+
+        static void TestInPlaceUpdate()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "LegionGoUpdateTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                string target = Path.Combine(root, "LegionGo2-Installer.exe");
+                string stage = Path.Combine(root, "update.exe");
+                string backup = target + ".update-backup";
+                string fixture = Path.Combine(root, "next", "LegionGo2-Installer.exe");
+                Version next = new Version(AppUpdates.CurrentVersion.Major, AppUpdates.CurrentVersion.Minor,
+                    AppUpdates.CurrentVersion.Build + 1, 0);
+                CompileFixture(target, AppUpdates.CurrentVersion, true);
+                CompileFixture(fixture, next, false);
+                File.Copy(fixture, stage);
+                var update = new AppUpdate {
+                    Version = next,
+                    Download = new Uri(AppUpdates.ReleasesPage + "/download/v" + next.ToString(3) + "/" + AppUpdates.AssetName),
+                    Size = new FileInfo(stage).Length,
+                    Sha256 = Hash(stage)
+                };
+                string oldHash = Hash(target);
+                AppUpdates.VerifyFile(stage, update, AppUpdates.AssemblyIdentity);
+                string good = update.Sha256;
+                update.Sha256 = new string('0', 64);
+                AssertThrows(() => AppUpdates.VerifyFile(stage, update, AppUpdates.AssemblyIdentity), "Wrong digest must fail.");
+                update.Sha256 = good;
+                AssertThrows(() => AppUpdates.VerifyFile(stage, update, "WrongAssembly"), "Wrong identity must fail.");
+                update.Version = new Version(next.Major, next.Minor, next.Build + 1, 0);
+                AssertThrows(() => AppUpdates.VerifyFile(stage, update, AppUpdates.AssemblyIdentity), "Wrong version must fail.");
+                update.Version = next;
+
+                // A pre-existing backup must never be overwritten.
+                File.WriteAllText(backup, "unrelated");
+                AssertThrows(() => AppUpdates.MoveUpdateIntoPlace(target, stage), "Existing backup must block replacement.");
+                Assert(File.ReadAllText(backup) == "unrelated" && Hash(target) == oldHash && Hash(stage) == good,
+                    "Collision must preserve all files.");
+                File.Delete(backup);
+
+                // On Windows a handle without delete sharing prevents rename. Roll back if staging is locked.
+                using (var locked = new FileStream(stage, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    AssertThrows(() => AppUpdates.MoveUpdateIntoPlace(target, stage), "Locked candidate must fail.");
+                Assert(File.Exists(target) && Hash(target) == oldHash && !File.Exists(backup),
+                    "Failed replacement must restore the original.");
+                using (var locked = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    AssertThrows(() => AppUpdates.MoveUpdateIntoPlace(target, stage), "Locked original must fail safely.");
+                Assert(Hash(target) == oldHash && Hash(stage) == good && !File.Exists(backup),
+                    "Locked original must remain unchanged.");
+
+                // Only a locally compiled harmless test fixture is launched; never execute downloaded test data.
+                using (var old = Process.Start(new ProcessStartInfo(target) { UseShellExecute = false, CreateNoWindow = true }))
+                {
+                    try
+                    {
+                        Assert(!old.HasExited, "Old fixture must be running.");
+                        AppUpdates.MoveUpdateIntoPlace(target, stage);
+                        Assert(Hash(target) == good && Hash(backup) == oldHash && !File.Exists(stage),
+                            "Successful update must preserve the filename and exact previous version.");
+                    }
+                    finally
+                    {
+                        if (!old.HasExited) { old.Kill(); old.WaitForExit(); }
+                    }
+                }
+                AppUpdates.VerifyFile(target, update, AppUpdates.AssemblyIdentity);
+                File.Delete(backup);
+                Console.WriteLine("In-place update digest, identity, version, collision, file-lock and live replacement tests passed.");
+            }
+            finally { Directory.Delete(root, true); }
+        }
+
         static void Main()
         {
             TestLayout();
+            TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +
                 "<p>Ryzen AI NPU Driver version 32.00.20102.4480</p>");
