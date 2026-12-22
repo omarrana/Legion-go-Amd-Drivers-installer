@@ -586,7 +586,8 @@ namespace LegionGo2Installer
             dashboard.Put(root, chip, 1196, 27, 216, 56, 20, true);
 
             Card rail = dashboard.Box(root, 24, 116, 233, 654);
-            dashboard.Label(rail, "CONTROL CENTER", 19, 20, 198, 40, 20, UI.Muted, true);
+            dashboard.Label(rail, "CONTROL CENTER", 19, 12, 198, 32, 20, UI.Muted, true);
+            dashboard.Label(rail, "Unofficial community tool", 19, 44, 195, 25, 16, UI.Muted, false);
             navButtons = new Button[4];
             string[] names = { "Install", "Updates", "Activity", "eGPU fix" };
             for (int i = 0; i < names.Length; i++)
@@ -599,7 +600,12 @@ namespace LegionGo2Installer
             dashboard.Label(rail, "UPDATE STATUS", 19, 399, 198, 30, 18, UI.Muted, true);
             lblDriverRail = dashboard.Label(rail, "Driver: checking", 19, 437, 195, 58, 21, UI.Muted, true);
             lblAppRail = dashboard.Label(rail, "App: checking", 19, 503, 195, 58, 21, UI.Muted, true);
-            dashboard.Label(rail, "Unofficial community tool", 19, 586, 195, 47, 18, UI.Muted, false);
+            // Keep optional support visible on every page, separate from installation actions.
+            btnDonate = dashboard.Button(rail, "Buy me a coffee", 15, 573, 203, 61, 20, false);
+            btnDonate.ForeColor = UI.Warn;
+            btnDonate.FlatAppearance.BorderSize = 1;
+            btnDonate.FlatAppearance.BorderColor = UI.Warn;
+            btnDonate.AccessibleDescription = "Optional support: opens the author's PayPal page in your browser.";
 
             pageHost = new Panel { BackColor = UI.Bg };
             dashboard.Put(root, pageHost, 276, 116, 1136, 654);
@@ -673,8 +679,7 @@ namespace LegionGo2Installer
 
             Panel activity = pages[2];
             dashboard.Label(activity, "Activity log", 0, 0, 580, 72, 37, UI.Fg, true);
-            btnLog = dashboard.Button(activity, "Open log", 638, 11, 222, 58, 23, false);
-            btnDonate = dashboard.Button(activity, "Buy me a coffee", 872, 11, 264, 58, 21, false);
+            btnLog = dashboard.Button(activity, "Open log", 872, 11, 264, 58, 23, false);
             Card console = dashboard.Box(activity, 0, 96, 1136, 558);
             console.BackColor = UI.Console;
             log = new RichTextBox { BackColor = UI.Console, ForeColor = UI.Fg, BorderStyle = BorderStyle.None, ReadOnly = true,
@@ -751,6 +756,7 @@ namespace LegionGo2Installer
             detailTips.AutoPopDelay = 15000;
             detailTips.InitialDelay = 300;
             detailTips.ReshowDelay = 100;
+            detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
                 lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult })
             {
@@ -953,7 +959,11 @@ namespace LegionGo2Installer
                 {
                     Process.Start(new ProcessStartInfo("https://www.paypal.me/omarrana652") { UseShellExecute = true });
                 }
-                catch { }
+                catch
+                {
+                    MessageBox.Show(this, "Could not open your browser. You can visit https://www.paypal.me/omarrana652 manually.",
+                        "Buy me a coffee", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             };
 
             EventHandler modeChanged = delegate { UpdateUi(); };

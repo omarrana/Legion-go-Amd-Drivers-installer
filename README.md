@@ -13,11 +13,12 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
-## What's new in v1.0.6 (in development)
+## What's new in v1.0.6
 
+- **Buy me a coffee:** the optional PayPal support button is now visible on every page in the main sidebar.
 - **Update & Restart:** after confirmation, the portable application verifies the newer GitHub release, performs Windows attachment security checks, and replaces its own executable at its existing path.
 - The previous executable is retained temporarily as `.update-backup` and removed after the newer application starts. If replacement or restart fails, the previous version remains recoverable.
-- For v1.0.5 and earlier, upgrade once manually: close the old application and replace it with the v1.0.6 executable when released. The in-place updater takes effect for later releases.
+- For v1.0.5 and earlier, upgrade once manually: close the old application and replace it with the v1.0.6 executable. The in-place updater takes effect for later releases.
 
 ## What's new in v1.0.5
 
