@@ -52,7 +52,7 @@ namespace LegionGo2Installer
                     new Rectangle(24, 185, 538, 54), new Rectangle(574, 185, 538, 54),
                     new Rectangle(24, 245, 1088, 43) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 300), scale), scale);
-                AssertSeparated(new[] { new Rectangle(24, 8, 1088, 36), new Rectangle(24, 48, 1088, 35),
+                AssertSeparated(new[] { new Rectangle(24, 8, 752, 36), new Rectangle(794, 8, 318, 36), new Rectangle(24, 48, 1088, 35),
                     new Rectangle(24, 88, 538, 48), new Rectangle(574, 88, 538, 48),
                     new Rectangle(24, 142, 752, 40), new Rectangle(794, 142, 318, 40),
                     new Rectangle(24, 188, 1088, 52) },
@@ -278,8 +278,19 @@ namespace LegionGo2Installer
             Assert(Usb4BootFixManager.ShouldNotify(null, issue) && !Usb4BootFixManager.ShouldNotify(issue, issue) &&
                 !Usb4BootFixManager.ShouldNotify(issue, null) && Usb4BootFixManager.ShouldNotify(null, issue),
                 "Notify once per observed reset, and again if it recurs after recovery.");
-            Assert(Usb4BootFixManager.ProtectionIntervalMs == 5000, "Five-second read-only watch interval.");
-            Console.WriteLine("USB4 boot patch, explicit repair, backup preservation, read-only watch, notification deduplication and rollback tests passed (in-memory).");
+            Assert(Usb4BootFixManager.IsUpdateRestartEvent("Microsoft-Windows-WindowsUpdateClient", 21) &&
+                Usb4BootFixManager.IsUpdateRestartEvent("WindowsUpdateClient", 22), "Windows Update restart-required events match.");
+            Assert(!Usb4BootFixManager.IsUpdateRestartEvent("Microsoft-Windows-WindowsUpdateClient", 19) &&
+                !Usb4BootFixManager.IsUpdateRestartEvent("OtherProvider", 21) &&
+                !Usb4BootFixManager.IsUpdateRestartEvent(null, 21), "Irrelevant update events are ignored.");
+            Assert(Usb4BootFixManager.ShouldCheckShutdown(true, 0) &&
+                !Usb4BootFixManager.ShouldCheckShutdown(false, 0) &&
+                !Usb4BootFixManager.ShouldCheckShutdown(true, 0x80000000u) &&
+                !Usb4BootFixManager.ShouldCheckShutdown(true, 0x40000000u) &&
+                !Usb4BootFixManager.ShouldCheckShutdown(true, 0x00000001u) &&
+                !Usb4BootFixManager.ShouldCheckShutdown(true, 0x80000001u),
+                "Check ordinary shutdown/restart only when opted in, never forced/maintenance/logoff.");
+            Console.WriteLine("USB4 boot patch, explicit repair, backup preservation, update-event and shutdown filtering, notification deduplication and rollback tests passed (in-memory).");
         }
 
         static void TestNvidiaCode43()

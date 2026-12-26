@@ -13,6 +13,10 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.12
+
+- **USB4 Boot Protection without polling:** check when Windows Update logs a restart-required event, on ordinary shutdown/restart, when opening/enabling protection, and through **Check now**. A failed shutdown check attempts to warn using Windows' shutdown screen and lets the user cancel or continue. No automatic repair. Forced or maintenance shutdowns and updates during reboot can bypass protection.
+
 ## What's new in v1.0.11
 
 - **USB4 Boot Protection (opt-in):** monitor the six USB4 boot settings every five seconds while Control Center is running, including in the system tray. Warn if the patch is reset or cannot be verified; a separate, explicit **Repair USB4 patch** action preserves the original backup. The app checks again before requesting a Windows restart. Export a recovery guide for offline access. No automatic boot-registry writes, new services or startup tasks, and no Windows Update restrictions.
@@ -136,11 +140,11 @@ In **eGPU fix**, the **USB4 Windows boot fix** card is separate from the AMD ful
 
 ### USB4 Boot Protection (optional)
 
-After enabling the patch, check **USB4 Boot Protection (watch while app runs)**. It can also watch an already configured manual patch, but cannot repair without a valid original app backup. This remembers the preference for your Windows user and checks the six Start values every five seconds while the app runs. Closing/minimizing keeps it in the system tray even without Automatic Power Mode. Exit from the tray to stop; no new startup task is installed. If you already start the Control Center with Windows via Automatic Power Mode, the watcher resumes when the app launches.
+After enabling the patch, check **USB4 Boot Protection (check before restart)**. It can also monitor an already configured manual patch, but cannot repair without a valid original app backup. The preference is remembered for your Windows user. No periodic USB4 polling occurs. Control Center checks the six Start values at launch/enabling, on **Check now**, on Windows Update Client restart-required events (21/22 in System and Operational logs, best effort), and during ordinary shutdown/restart. Closing/minimizing keeps it in the system tray even without Automatic Power Mode. Exit from the tray to stop; no new startup task is installed. If you already start Control Center with Windows via Automatic Power Mode, protection resumes when the app launches.
 
 If any value is reset or cannot be read, the Activity log and tray item identify the problem, with a warning once per distinct condition (Windows notifications may be suppressed by Focus Assist). Open the USB4 card and select **Repair USB4 patch** to explicitly confirm reapplying the allow-listed Boot values without replacing the original backup. A valid backup for the same active/default control set and existing non-disabled drivers is required. If no backup exists, use Enable and save the currently observed original values first. Restore disables the optional watcher.
 
-Control Center rechecks before its own restart prompts and refuses to request a restart if the watched patch is not intact. **It cannot stop Windows Update or guarantee the next boot.** The update can reset values after the last check or during reboot, before user applications or startup tasks run. Do not lock registry permissions or disable updates.
+Control Center rechecks before its own restart prompts and refuses to request a restart if the patch is not intact. During a normal shutdown/restart, it performs a final read-only check on WM_QUERYENDSESSION. If the check fails, it attempts to bring up the USB4 settings and register a reason in the Windows shutdown screen; the user can cancel and repair or continue. Logoff, critical/forced shutdown and application-maintenance closure are not blocked. Windows Update events and the shutdown warning are best effort: **it cannot guarantee the next boot**. The update can reset values after the last check or during reboot, before user applications or startup tasks run. Do not lock registry permissions or disable updates.
 
 ### If Windows fails to boot
 
@@ -200,7 +204,7 @@ Run:
 
 `Build-And-Start-GUI.cmd`
 
-GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.11`).
+GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.12`).
 
 ## Troubleshooting
 

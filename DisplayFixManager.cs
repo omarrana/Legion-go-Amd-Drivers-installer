@@ -341,7 +341,23 @@ namespace LegionGo2Installer
         private const string BackupPath = @"SOFTWARE\LegionGoAMDDriverToolkit\Usb4BootFix";
         private const string BackupValue = "OriginalStartValues";
         private const string ProtectionPath = @"Software\LegionGoAMDDriverToolkit\Usb4BootProtection";
-        internal const int ProtectionIntervalMs = 5000;
+        // Observe Windows Update's restart-required events without polling.
+        internal const string UpdateRestartEventQuery =
+            "*[System[(Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] or Provider[@Name='WindowsUpdateClient']) and (EventID=21 or EventID=22)]]";
+
+        internal static bool IsUpdateRestartEvent(string provider, int id)
+        {
+            return (id == 21 || id == 22) &&
+                (string.Equals(provider, "Microsoft-Windows-WindowsUpdateClient", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(provider, "WindowsUpdateClient", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // WM_QUERYENDSESSION: ordinary shutdown/restart only, not logoff,
+        // maintenance-driven application closure or critical/forced shutdown.
+        internal static bool ShouldCheckShutdown(bool enabled, uint flags)
+        {
+            return enabled && (flags & (0x00000001u | 0x40000000u | 0x80000000u)) == 0;
+        }
         internal static readonly string[] Drivers = {
             "UASPStor", "Usb4DeviceRouter", "Usb4HostRouter", "USBHUB3", "USBXHCI", "WpdUpFltr"
         };
