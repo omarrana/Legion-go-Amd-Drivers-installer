@@ -1454,10 +1454,10 @@ namespace LegionGo2Installer
             {
                 MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 AppendLog("Windows startup change failed: " + ex.Message, UI.Warn);
-                try { powerStartup = await Task.Run(() => PowerStartupManager.ReadState()); }
-                catch { powerStartup = null; }
+                powerStartup = null;
             }
             finally { powerStartupBusy = false; UpdatePowerControls(); }
+            if (powerStartup == null) await ReadPowerStartupAsync();
         }
 
         void ShowPowerSession()
