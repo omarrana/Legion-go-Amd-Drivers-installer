@@ -99,7 +99,7 @@ begin
       for J := 1 to Actions.Count do
       begin
         Action := Actions.Item(J);
-        if Action.Type = TaskActionExec then
+        if IDispatchInvoke(Action, False, 'Type', []) = TaskActionExec then
         begin
           ActionPath := Action.Path;
           if CompareText(ActionPath, InstalledExe) = 0 then
@@ -120,7 +120,7 @@ begin
           RaiseException('Unexpected startup task: ' + TaskName);
         Trigger := Def.Triggers.Item(1);
         { TASK_TRIGGER_LOGON = 9 }
-        if Trigger.Type <> 9 then
+        if IDispatchInvoke(Trigger, False, 'Type', []) <> 9 then
           RaiseException('Unexpected startup trigger: ' + TaskName);
         State := Task.State;
         if (State = TaskStateRunning) or (State = TaskStateQueued) then
