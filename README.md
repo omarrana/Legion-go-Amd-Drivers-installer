@@ -13,6 +13,11 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.10
+
+- **Automatic Power Mode reliability:** skip processes with missing or inaccessible executable-module information instead of pausing on a null reference. Unexpected failures still pause safely and the Activity log identifies the failing operation and exception.
+- **App update check:** retry GitHub DNS lookup once after five seconds at startup; if resolution still fails, show a clear connectivity message. Download and integrity verification are unchanged.
+
 ## What's new in v1.0.9
 
 - **Plugged-in and battery profiles:** Automatic Power Mode now has three configurable presets, defaulting to Quiet for desktop on battery, Balanced for desktop while plugged in, and Performance for gaming on either power source. AC changes are detected automatically; the existing game priority, cooldown, manual override protection and restore behavior remain.
@@ -179,7 +184,7 @@ Run:
 
 `Build-And-Start-GUI.cmd`
 
-GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.9`).
+GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.10`).
 
 ## Troubleshooting
 

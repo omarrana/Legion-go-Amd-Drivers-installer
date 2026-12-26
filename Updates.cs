@@ -214,6 +214,7 @@ namespace LegionGo2Installer
         internal string Sha256;
         internal long Size;
         internal string Status;
+        internal bool DnsLookupFailed;
         internal bool Available { get { return Version != null && Version > AppUpdates.CurrentVersion; } }
         internal bool CanDownload { get { return Available && Download != null && Sha256 != null; } }
     }
@@ -238,9 +239,23 @@ namespace LegionGo2Installer
                 using (var response = ex.Response as HttpWebResponse)
                     if (response != null && response.StatusCode == HttpStatusCode.NotFound)
                         return new AppUpdate { Status = "No stable GitHub release found." };
-                return new AppUpdate { Status = "GitHub check failed: " + ex.Message };
+                bool dns = ex.Status == WebExceptionStatus.NameResolutionFailure ||
+                    ex.Status == WebExceptionStatus.ProxyNameResolutionFailure;
+                return new AppUpdate { DnsLookupFailed = dns, Status = dns
+                    ? "GitHub update server could not be resolved. Check your internet connection and select Check updates again."
+                    : "GitHub check failed: " + ex.Message };
             }
             catch (Exception ex) { return new AppUpdate { Status = "GitHub check failed: " + ex.Message }; }
+        }
+
+        // Wi-Fi/DNS may not be ready immediately at Windows sign-in. Retry once
+        // on a lookup failure only; do not retry an invalid or unverified release.
+        internal static AppUpdate CheckWithDnsRetry(Func<AppUpdate> check, Action delay)
+        {
+            AppUpdate first = check();
+            if (first == null || !first.DnsLookupFailed) return first;
+            delay();
+            return check();
         }
 
         internal static AppUpdate Parse(string json)

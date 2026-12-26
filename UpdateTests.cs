@@ -335,6 +335,15 @@ namespace LegionGo2Installer
             Assert(!latch.Observe(42, 0), "Invalid process identity ignored.");
             Assert(latch.Observe(43, 102) && latch.Matches(43, 102), "New fullscreen process activates on first sample.");
             Assert(GamePowerPolicy.PollIntervalMs == 1000 && GamePowerPolicy.ReturnDelaySeconds == 12, "One-second polling, unchanged desktop cooldown.");
+            Assert(GameProcessDetector.TryReadProcessPath(() => null) == null, "A process without MainModule must be skipped rather than crashing monitoring.");
+            Assert(GameProcessDetector.TryReadProcessPath(() => { throw new System.ComponentModel.Win32Exception(5); }) == null, "Access denied must skip one process.");
+            Assert(GameProcessDetector.TryReadProcessPath(() => { throw new InvalidOperationException("Exited"); }) == null, "Exited process must be skipped.");
+            Assert(GameProcessDetector.TryReadProcessPath(() => { throw new NullReferenceException("Module race"); }) == null, "Runtime process metadata race must be skipped.");
+            using (Process self = Process.GetCurrentProcess())
+                Assert(!string.IsNullOrEmpty(GameProcessDetector.TryReadProcessPath(() => self.MainModule)), "A valid process remains detectable.");
+            Assert(!GameProcessDetector.EligibleFullscreenProcess(null), "Missing fullscreen process metadata must not classify a game.");
+            Assert(!GameProcessDetector.IsGame(null, true, new string[0], new string[0]), "Missing module paths are never treated as games.");
+
 
             LegionThermalMode live = LegionThermalMode.Balanced;
             string running = null;
@@ -375,6 +384,15 @@ namespace LegionGo2Installer
                 () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time, () => PowerLineStatus.Offline);
             failing.Tick();
             Assert(failing.Paused && live == LegionThermalMode.Performance, "WMI failure pauses without repeated writes.");
+            Assert(failing.PauseReason.Contains("Applying and verifying Lenovo thermal mode") && failing.PauseReason.Contains("IOException") &&
+                failing.PauseDiagnostic.Contains("Simulated WMI failure"), "Hardware error must contain the failing operation and diagnostic details.");
+            var detectorFailure = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, change, () => { throw new NullReferenceException("Simulated detector failure"); }, () => time, () => PowerLineStatus.Offline);
+            before = writes;
+            detectorFailure.Tick();
+            Assert(detectorFailure.Paused && writes == before && detectorFailure.PauseReason.Contains("Detecting running games") &&
+                detectorFailure.PauseReason.Contains("NullReferenceException"), "Unexpected detector failure must pause safely with precise diagnostics.");
+
             TestPowerSourceSwitching();
             Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/immediate activation, cooldown, transitions, external override and restore tests passed (in-memory).");
         }
@@ -533,6 +551,20 @@ namespace LegionGo2Installer
             latest.StoreVersions.Clear();
             Assert(!DriverUpdate.Compare(installed, releases).Available, "Missing notes must not claim an update.");
 
+            int dnsAttempts = 0, dnsDelays = 0;
+            var dnsFailure = new AppUpdate { DnsLookupFailed = true, Status = "DNS failed" };
+            var dnsRecovered = new AppUpdate { Version = AppUpdates.CurrentVersion, Status = "Current" };
+            Assert(AppUpdates.CheckWithDnsRetry(() => ++dnsAttempts == 1 ? dnsFailure : dnsRecovered, () => dnsDelays++) == dnsRecovered &&
+                dnsAttempts == 2 && dnsDelays == 1, "One retry recovers an initial DNS failure.");
+            dnsAttempts = dnsDelays = 0;
+            Assert(AppUpdates.CheckWithDnsRetry(() => { dnsAttempts++; return dnsFailure; }, () => dnsDelays++) == dnsFailure &&
+                dnsAttempts == 2 && dnsDelays == 1, "Persistent DNS failure is bounded to two attempts.");
+            dnsAttempts = dnsDelays = 0;
+            Assert(AppUpdates.CheckWithDnsRetry(() => { dnsAttempts++; return dnsRecovered; }, () => dnsDelays++) == dnsRecovered &&
+                dnsAttempts == 1 && dnsDelays == 0, "A successful result does not retry.");
+            var otherFailure = new AppUpdate { Status = "Invalid release" };
+            Assert(AppUpdates.CheckWithDnsRetry(() => otherFailure, () => { throw new Exception("Other failure must not retry"); }) == otherFailure,
+                "Non-DNS failures are unchanged.");
             string digest = new string('a', 64);
             string nextTag = "v" + (AppUpdates.CurrentVersion.Major + 1) + ".0.0";
             string releaseUrl = AppUpdates.ReleasesPage + "/download/" + nextTag + "/" + AppUpdates.AssetName;

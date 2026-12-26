@@ -1163,6 +1163,23 @@ namespace LegionGo2Installer
             return paths.ToArray();
         }
 
+        // A process can disappear or deny inspection between enumeration and
+        // reading its module. MainModule may be null; this is not a monitor failure.
+        internal static string TryReadProcessPath(Func<ProcessModule> readModule)
+        {
+            try
+            {
+                ProcessModule module = readModule();
+                return module == null ? null : module.FileName;
+            }
+            catch (System.ComponentModel.Win32Exception) { return null; }
+            catch (InvalidOperationException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (SecurityException) { return null; }
+            catch (NullReferenceException) { return null; } // runtime process metadata race
+        }
+
         // Scan only this interactive Windows session; never execute or inject
         // into detected processes. Paths are a heuristic, not a game database.
         internal static string FindRunningGame(GamePowerSettings settings, string[] roots, string[] titleDirs)
@@ -1174,17 +1191,25 @@ namespace LegionGo2Installer
             {
                 foreach (Process p in processes)
                 {
+                    string path;
+                    bool hasWindow;
                     try
                     {
                         if (p.SessionId != session) continue;
-                        string path = p.MainModule.FileName;
-                        if (IsGame(path, p.MainWindowHandle != IntPtr.Zero, settings.Games, roots, titleDirs))
-                            return Path.GetFileNameWithoutExtension(path) +
-                                (settings.Games.Contains(path, StringComparer.OrdinalIgnoreCase) ? " [manual]" : " [library]");
+                        path = TryReadProcessPath(() => p.MainModule);
+                        if (string.IsNullOrEmpty(path)) continue;
+                        hasWindow = p.MainWindowHandle != IntPtr.Zero;
                     }
-                    catch (System.ComponentModel.Win32Exception) { }
-                    catch (InvalidOperationException) { }
-                    catch (NotSupportedException) { }
+                    catch (System.ComponentModel.Win32Exception) { continue; }
+                    catch (InvalidOperationException) { continue; }
+                    catch (NotSupportedException) { continue; }
+                    catch (UnauthorizedAccessException) { continue; }
+                    catch (SecurityException) { continue; }
+                    catch (NullReferenceException) { continue; } // process may exit while its window/module is inspected
+
+                    if (IsGame(path, hasWindow, settings.Games, roots, titleDirs))
+                        return Path.GetFileNameWithoutExtension(path) +
+                            (settings.Games.Contains(path, StringComparer.OrdinalIgnoreCase) ? " [manual]" : " [library]");
                 }
                 return null;
             }
@@ -1316,7 +1341,7 @@ namespace LegionGo2Installer
                 if (pid > 0)
                     using (Process p = Process.GetProcessById(pid))
                     {
-                        if (p.SessionId == session && GameProcessDetector.EligibleFullscreenProcess(p.MainModule.FileName))
+                        if (p.SessionId == session && GameProcessDetector.EligibleFullscreenProcess(GameProcessDetector.TryReadProcessPath(() => p.MainModule)))
                         {
                             long start = p.StartTime.Ticks;
                             if (latch.Observe(pid, start))
@@ -1622,6 +1647,7 @@ namespace LegionGo2Installer
         internal LegionThermalMode Expected { get; private set; }
         internal bool Paused { get; private set; }
         internal string PauseReason { get; private set; }
+        internal string PauseDiagnostic { get; private set; }
         internal string Game { get; private set; }
         internal LegionThermalMode LastObserved { get; private set; }
         private bool manualOverride;
@@ -1671,6 +1697,7 @@ namespace LegionGo2Installer
         internal void Tick()
         {
             if (Paused) return;
+            string stage = "Reading Windows power source";
             try
             {
                 PowerLineStatus sample = readPowerLine();
@@ -1681,6 +1708,7 @@ namespace LegionGo2Installer
                     : lastKnownSource == PowerLineStatus.Offline ? "Battery" : "Power unknown (battery preset)";
                 if (!known && lastKnownSource != PowerLineStatus.Unknown) PowerSourceInfo += " (last known)";
 
+                stage = "Reading Lenovo thermal mode";
                 LastObserved = readMode();
                 if (LastObserved != Expected && !sourceChanged)
                 {
@@ -1688,7 +1716,9 @@ namespace LegionGo2Installer
                     Pause("Manual or external mode change detected. Monitoring paused.");
                     return;
                 }
+                stage = "Detecting running games";
                 Game = detectGame();
+                stage = "Selecting thermal preset";
                 LegionThermalMode target = policy.Target(Game != null, elapsed(), lastKnownSource);
                 if (LastObserved != Expected)
                 {
@@ -1705,11 +1735,16 @@ namespace LegionGo2Installer
                 }
                 if (target != Expected)
                 {
+                    stage = "Applying and verifying Lenovo thermal mode";
                     changeMode(Expected, target);
                     Expected = LastObserved = target;
                 }
             }
-            catch (Exception ex) { Pause(ex.Message); }
+            catch (Exception ex)
+            {
+                PauseDiagnostic = ex.ToString();
+                Pause(stage + ": " + ex.GetType().Name + " - " + ex.Message);
+            }
         }
 
         private void Pause(string reason)

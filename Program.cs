@@ -1503,6 +1503,8 @@ namespace LegionGo2Installer
                 lblPowerStatus.ForeColor = UI.Warn;
                 powerTimer.Stop();
                 AppendLog("Automatic Power Mode paused: " + powerSession.PauseReason, UI.Warn);
+                if (!string.IsNullOrEmpty(powerSession.PauseDiagnostic))
+                    AppendLog(powerSession.PauseDiagnostic, UI.Muted);
                 RefreshPowerTray();
                 if (inPowerTray && powerTray != null)
                     ShowTrayNotification("Automatic Power Mode paused", "Open the tray icon to review the reason.", ToolTipIcon.Warning);
@@ -1856,7 +1858,7 @@ namespace LegionGo2Installer
             try
             {
                 // Both checks run independently; the GUI stays responsive.
-                await Task.WhenAll(CheckDriverAsync(go2, device, generation), CheckAppAsync());
+                await Task.WhenAll(CheckDriverAsync(go2, device, generation), CheckAppAsync(startup));
             }
             catch (Exception ex)
             {
@@ -1943,9 +1945,11 @@ namespace LegionGo2Installer
                 SelectPage(1);
         }
 
-        async Task CheckAppAsync()
+        async Task CheckAppAsync(bool startup)
         {
-            AppUpdate result = await Task.Run(() => AppUpdates.Check());
+            AppUpdate result = await Task.Run(() => startup
+                ? AppUpdates.CheckWithDnsRetry(AppUpdates.Check, () => System.Threading.Thread.Sleep(5000))
+                : AppUpdates.Check());
             if (IsDisposed) return;
             appUpdate = result;
             lblAppUpdate.Text = "App v" + AppUpdates.CurrentVersion.ToString(3) +
