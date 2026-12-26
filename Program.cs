@@ -765,15 +765,15 @@ namespace LegionGo2Installer
             btnPowerStop = dashboard.Button(auto, "Stop && restore", 574, 188, 538, 54, 22, false);
             Card games = dashboard.Box(power, 0, 362, 1136, 292);
             dashboard.Label(games, "Game detection", 24, 9, 1088, 35, 29, UI.Fg, true);
-            chkSteamGames = new CheckBox { Text = "Automatically detect Steam games in library folders", ForeColor = UI.Fg, AutoSize = false };
+            chkSteamGames = new CheckBox { Text = "Automatic detection: game libraries + fullscreen", ForeColor = UI.Fg, AutoSize = false };
             dashboard.Put(games, chkSteamGames, 24, 47, 1088, 38, 22, true);
             lstPowerGames = new ListBox { BackColor = UI.Console, ForeColor = UI.Fg,
                 HorizontalScrollbar = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle,
                 AccessibleName = "Additional game executables" };
             dashboard.Put(games, lstPowerGames, 24, 90, 1088, 94, 20, false);
-            btnPowerAdd = dashboard.Button(games, "Add game .exe", 24, 192, 538, 52, 22, false);
+            btnPowerAdd = dashboard.Button(games, "Add game .exe (optional)", 24, 192, 538, 52, 22, false);
             btnPowerRemove = dashboard.Button(games, "Remove selected", 574, 192, 538, 52, 22, false);
-            lblPowerNote = dashboard.Label(games, "Keep this app open or minimized. Returns to desktop mode 12 seconds after the last game.", 24, 250, 1088, 35, 19, UI.Muted, false);
+            lblPowerNote = dashboard.Label(games, "Manual list is optional. Keep this app minimized or open; desktop mode returns after 12 seconds.", 24, 250, 1088, 35, 19, UI.Muted, false);
             try { powerSettings = GamePowerSettings.Load(); }
             catch { powerSettings = new GamePowerSettings(); }
             cmbPowerIdle.SelectedItem = powerSettings.Idle;
@@ -1292,7 +1292,7 @@ namespace LegionGo2Installer
                 return;
             }
             lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " +
-                (powerSession.Game == null ? "No detected game" : "Game: " + powerSession.Game);
+                (powerSession.Game == null ? "No game | " + powerSession.DetectionInfo : "Game: " + powerSession.Game);
             lblPowerStatus.ForeColor = UI.Good;
         }
 
@@ -1302,7 +1302,7 @@ namespace LegionGo2Installer
                 !btnPowerEnable.Enabled) return;
             if (MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
                 + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every 3 seconds, returns to your selected desktop mode after 12 seconds without a game, "
-                + "and restores the original mode when stopped. If you manually change modes (including via Legion Space), monitoring pauses. Keep the app open or minimized. "
+                + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Keep the app open or minimized. "
                 + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;

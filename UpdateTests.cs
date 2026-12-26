@@ -307,6 +307,32 @@ namespace LegionGo2Installer
             var libraries = GameProcessDetector.ParseSteamLibraries(@"""libraryfolders"" { ""0"" { ""path"" ""C:\\Program Files (x86)\\Steam"" } ""1"" { ""path"" ""D:\\SteamLibrary"" } }");
             Assert(libraries.SequenceEqual(new[] { @"C:\Program Files (x86)\Steam", @"D:\SteamLibrary" }), "Steam VDF paths unescape correctly.");
 
+            string title = @"E:\EpicGames\Example";
+            Assert(GameProcessDetector.IsGame(title + @"\game.exe", true, new string[0], new string[0], new[] { title }), "Game in manifest directory detected.");
+            Assert(!GameProcessDetector.IsGame(title + @"-Other\game.exe", true, new string[0], new string[0], new[] { title }), "Title prefix collision rejected.");
+            Assert(!GameProcessDetector.IsGame(title + @"\EpicGamesLauncher.exe", true, new string[0], new string[0], new[] { title }), "Launcher excluded.");
+            Assert(GameProcessDetector.IsGame(@"D:\XboxGames\Game\Content\game.exe", true, new string[0], new[] { @"D:\XboxGames" }), "Xbox game container detected.");
+            Assert(GameProcessDetector.EpicInstallDirectory(@"{""InstallLocation"":""D:\\Games\\Example"",""LaunchExecutable"":""game.exe"",""bIsApplication"":true}") == @"D:\Games\Example", "Epic metadata correctly parsed.");
+            Assert(GameProcessDetector.EpicInstallDirectory(@"{""InstallLocation"":""D:\\Games\\Example"",""LaunchExecutable"":""game.exe"",""bIsIncompleteInstall"":true}") == null, "Incomplete install ignored.");
+            Assert(GameProcessDetector.EpicInstallDirectory(@"invalid json") == null, "Malformed manifest ignored.");
+            foreach (string app in new[] { "chrome", "msedge", "firefox", "steamwebhelper", "Discord", "obs64", "VLC", "LegionGo2-Installer" })
+                Assert(GameProcessDetector.IsBlockedApplication(app + ".exe"), "Non-game application excluded: " + app);
+            var monitor = new FullscreenWindowDetector.Rect(0, 0, 1920, 1200);
+            Assert(FullscreenWindowDetector.CoversMonitor(monitor, monitor, false), "Borderless fullscreen detected.");
+            Assert(!FullscreenWindowDetector.CoversMonitor(monitor, monitor, true), "Maximized conventional window ignored.");
+            Assert(!FullscreenWindowDetector.CoversMonitor(new FullscreenWindowDetector.Rect(0, 0, 1920, 1160), monitor, false), "Taskbar/work area not fullscreen.");
+            Assert(!FullscreenWindowDetector.CoversMonitor(new FullscreenWindowDetector.Rect(100, 100, 1800, 1100), monitor, false), "Windowed app ignored.");
+            var external = new FullscreenWindowDetector.Rect(-2560, 0, 0, 1440);
+            Assert(FullscreenWindowDetector.CoversMonitor(external, external, false), "External monitor coordinates supported.");
+            var latch = new FullscreenGameLatch();
+            Assert(!latch.Observe(42, 100), "One sample cannot switch mode.");
+            Assert(latch.Observe(42, 100), "Two fullscreen samples detect game.");
+            Assert(!latch.Observe(42, 101), "PID reuse resets detection.");
+            Assert(!latch.Observe(0, 0), "Non-fullscreen resets detection.");
+            Assert(!latch.Observe(42, 101), "Dwell restarts.");
+            Assert(!latch.Observe(43, 102), "Changing foreground process resets dwell.");
+            Assert(latch.Observe(43, 102), "New fullscreen process detected after dwell.");
+
             LegionThermalMode live = LegionThermalMode.Balanced;
             string running = null;
             TimeSpan time = TimeSpan.Zero;
@@ -346,7 +372,7 @@ namespace LegionGo2Installer
                 () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time);
             failing.Tick();
             Assert(failing.Paused && live == LegionThermalMode.Performance, "WMI failure pauses without repeated writes.");
-            Console.WriteLine("Automatic Power Mode: device allow-list, Steam/manual detection, cooldown, transitions, external override and restore tests passed (in-memory).");
+            Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/dwell, cooldown, transitions, external override and restore tests passed (in-memory).");
         }
 
         static void Main()

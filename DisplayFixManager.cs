@@ -7,6 +7,8 @@ using System.Management;
 using System.Text.RegularExpressions;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
@@ -1003,26 +1005,160 @@ namespace LegionGo2Installer
             return libraries.Select(d => Path.Combine(d, @"steamapps\common")).Where(Directory.Exists).ToArray();
         }
 
+        internal static bool IsBlockedApplication(string path)
+        {
+            string name = Path.GetFileNameWithoutExtension(path ?? "");
+            return Regex.IsMatch(name, @"^(explorer|dwm|chrome|msedge|msedgewebview2|firefox|opera|opera_gx|brave|vivaldi|steam|steamwebhelper|epicgameslauncher|epicwebhelper|eadesktop|ealauncher|eabackgroundservice|origin|upc|uplay|ubisoftconnect|galaxyclient|galaxyclientservice|gamingapp|xbox|gamebar|gamebarftserver|discord|teams|ms-teams|obs64|obs32|vlc|mpv|wmplayer|legionspace|legiongo2-installer|legionspacedaemon|taskmgr|searchhost|startmenuexperiencehost|shellexperiencehost|runtimebroker|applicationframehost|settings|systemsettings|lockapp|rundll32|setup|installer|unins\d*|crashreportclient|crashpad_handler|unitycrashhandler64|easyanticheat.*|battleye.*)$", RegexOptions.IgnoreCase);
+        }
+
+        internal static bool IsInside(string path, string root, bool needsGameFolder)
+        {
+            string prefix = root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            return !needsGameFolder || path.Substring(prefix.Length).IndexOf(Path.DirectorySeparatorChar) >= 0;
+        }
+
         internal static bool IsGame(string path, bool hasWindow, IEnumerable<string> explicitGames, IEnumerable<string> steamRoots)
+        {
+            return IsGame(path, hasWindow, explicitGames, steamRoots, new string[0]);
+        }
+
+        internal static bool IsGame(string path, bool hasWindow, IEnumerable<string> explicitGames, IEnumerable<string> libraryRoots, IEnumerable<string> titleDirs)
         {
             path = GamePowerSettings.ExePath(path);
             if (path == null) return false;
             if (explicitGames.Contains(path, StringComparer.OrdinalIgnoreCase)) return true;
-            if (!hasWindow) return false;
-            foreach (string root in steamRoots)
+            if (!hasWindow || IsBlockedApplication(path)) return false;
+            return libraryRoots.Any(root => IsInside(path, root, true)) ||
+                titleDirs.Any(root => IsInside(path, root, false));
+        }
+
+        internal static bool EligibleFullscreenProcess(string path)
+        {
+            path = GamePowerSettings.ExePath(path);
+            if (path == null || IsBlockedApplication(path)) return false;
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            return !string.IsNullOrEmpty(windows) && !IsInside(path, windows, false);
+        }
+
+        // Only use per-title install directories and dedicated game containers.
+        private static void AddDirectory(HashSet<string> paths, string value)
+        {
+            try
             {
-                string prefix = root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                string relative = path.Substring(prefix.Length);
-                if (relative.IndexOf(Path.DirectorySeparatorChar) < 0) continue; // must be inside a game folder
-                return true;
+                if (string.IsNullOrWhiteSpace(value)) return;
+                string dir = Path.GetFullPath(value.Trim().Trim('"')).TrimEnd('\\', '/');
+                if (!Path.IsPathRooted(value.Trim().Trim('"')) || dir.Length <= 3 || !Directory.Exists(dir)) return;
+                foreach (string forbidden in new[] {
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) })
+                {
+                    if (!string.IsNullOrEmpty(forbidden) &&
+                        string.Equals(dir, forbidden.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) return;
+                }
+                paths.Add(dir);
             }
-            return false;
+            catch { }
+        }
+
+        internal static string[] GameLibraryRoots()
+        {
+            var paths = new HashSet<string>(SteamGameRoots(), StringComparer.OrdinalIgnoreCase);
+            foreach (string folder in new[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+            {
+                if (string.IsNullOrEmpty(folder)) continue;
+                AddDirectory(paths, Path.Combine(folder, "EA Games"));
+                AddDirectory(paths, Path.Combine(folder, "Origin Games"));
+            }
+            try
+            {
+                foreach (DriveInfo drive in DriveInfo.GetDrives())
+                    if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                        AddDirectory(paths, Path.Combine(drive.RootDirectory.FullName, "XboxGames"));
+            }
+            catch { }
+            return paths.ToArray();
+        }
+
+        internal static string EpicInstallDirectory(string json)
+        {
+            try
+            {
+                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                object value;
+                if (data.TryGetValue("bIsIncompleteInstall", out value) && value is bool && (bool)value) return null;
+                if (data.TryGetValue("bIsApplication", out value) && value is bool && !(bool)value) return null;
+                if (!data.TryGetValue("LaunchExecutable", out value) || string.IsNullOrWhiteSpace(value as string)) return null;
+                return data.TryGetValue("InstallLocation", out value) ? value as string : null;
+            }
+            catch { return null; }
+        }
+
+        internal static string[] GameTitleDirectories()
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string manifests = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                    @"Epic\EpicGamesLauncher\Data\Manifests");
+                if (Directory.Exists(manifests))
+                    foreach (string file in Directory.GetFiles(manifests, "*.item"))
+                        try { if (new FileInfo(file).Length <= 4 * 1024 * 1024) AddDirectory(paths, EpicInstallDirectory(File.ReadAllText(file))); }
+                        catch { }
+            }
+            catch { }
+            foreach (RegistryKey hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+            foreach (string prefix in new[] { @"SOFTWARE\", @"SOFTWARE\WOW6432Node\" })
+            {
+                foreach (string key in new[] { @"Ubisoft\Launcher\Installs", @"GOG.com\Games", @"EA Games", @"Electronic Arts\EA Games" })
+                try
+                {
+                    using (RegistryKey parent = hive.OpenSubKey(prefix + key))
+                    {
+                        if (parent == null) continue;
+                        foreach (string name in parent.GetSubKeyNames())
+                        using (RegistryKey game = parent.OpenSubKey(name))
+                        {
+                            if (game == null) continue;
+                            foreach (string value in new[] { "InstallDir", "Install Dir", "InstallLocation", "path" })
+                                AddDirectory(paths, game.GetValue(value) as string);
+                        }
+                    }
+                }
+                catch { }
+                // EA/Origin custom installs can also be represented by an uninstall
+                // entry. Require the EA game installer metadata, not just publisher.
+                try
+                {
+                    using (RegistryKey parent = hive.OpenSubKey(prefix + @"Microsoft\Windows\CurrentVersion\Uninstall"))
+                    {
+                        if (parent == null) continue;
+                        foreach (string name in parent.GetSubKeyNames())
+                        using (RegistryKey game = parent.OpenSubKey(name))
+                        {
+                            if (game == null) continue;
+                            string publisher = game.GetValue("Publisher") as string;
+                            string dir = game.GetValue("InstallLocation") as string;
+                            if (string.IsNullOrEmpty(publisher) || string.IsNullOrWhiteSpace(dir)) continue;
+                            if (publisher.IndexOf("Electronic Arts", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                !string.Equals(publisher, "EA", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (File.Exists(Path.Combine(dir.Trim().Trim('"'), @"__Installer\installerdata.xml"))) AddDirectory(paths, dir);
+                        }
+                    }
+                }
+                catch { }
+            }
+            return paths.ToArray();
         }
 
         // Scan only this interactive Windows session; never execute or inject
-        // into detected processes. Steam folders are a heuristic, not a game database.
-        internal static string FindRunningGame(GamePowerSettings settings, string[] steamRoots)
+        // into detected processes. Paths are a heuristic, not a game database.
+        internal static string FindRunningGame(GamePowerSettings settings, string[] roots, string[] titleDirs)
         {
             int session;
             using (Process self = Process.GetCurrentProcess()) session = self.SessionId;
@@ -1035,8 +1171,9 @@ namespace LegionGo2Installer
                     {
                         if (p.SessionId != session) continue;
                         string path = p.MainModule.FileName;
-                        if (IsGame(path, p.MainWindowHandle != IntPtr.Zero, settings.Games, steamRoots))
-                            return Path.GetFileNameWithoutExtension(path);
+                        if (IsGame(path, p.MainWindowHandle != IntPtr.Zero, settings.Games, roots, titleDirs))
+                            return Path.GetFileNameWithoutExtension(path) +
+                                (settings.Games.Contains(path, StringComparer.OrdinalIgnoreCase) ? " [manual]" : " [library]");
                     }
                     catch (System.ComponentModel.Win32Exception) { }
                     catch (InvalidOperationException) { }
@@ -1045,6 +1182,146 @@ namespace LegionGo2Installer
                 return null;
             }
             finally { foreach (Process p in processes) p.Dispose(); }
+        }
+    }
+
+    // Fullscreen and borderless detection using read-only Win32 window geometry.
+    // This detects monitor coverage, not whether a process is actually a game.
+    internal static class FullscreenWindowDetector
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct Rect
+        {
+            internal int Left, Top, Right, Bottom;
+            internal Rect(int left, int top, int right, int bottom)
+            { Left = left; Top = top; Right = right; Bottom = bottom; }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo
+        {
+            internal int Size;
+            internal Rect Monitor, Work;
+            internal uint Flags;
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+        internal static bool CoversMonitor(Rect window, Rect screen, bool hasCaption)
+        {
+            // A maximized conventional window must not count, even with auto-hide taskbar.
+            if (hasCaption || screen.Right <= screen.Left || screen.Bottom <= screen.Top ||
+                window.Right <= window.Left || window.Bottom <= window.Top) return false;
+            const int tolerance = 8;
+            return Math.Abs((long)window.Left - screen.Left) <= tolerance &&
+                Math.Abs((long)window.Top - screen.Top) <= tolerance &&
+                Math.Abs((long)window.Right - screen.Right) <= tolerance &&
+                Math.Abs((long)window.Bottom - screen.Bottom) <= tolerance;
+        }
+
+        internal static int ForegroundFullscreenPid()
+        {
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero || !IsWindowVisible(window) || IsIconic(window)) return 0;
+            uint pid;
+            if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0 || pid > int.MaxValue) return 0;
+            Rect bounds;
+            if (!GetWindowRect(window, out bounds)) return 0;
+            IntPtr monitor = MonitorFromWindow(window, 2); // nearest monitor
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return 0;
+            const int wsCaption = 0x00C00000;
+            bool hasCaption = (GetWindowLong(window, -16) & wsCaption) == wsCaption;
+            return CoversMonitor(bounds, info.Monitor, hasCaption) ? (int)pid : 0;
+        }
+    }
+
+    internal sealed class FullscreenGameLatch
+    {
+        private int candidatePid, samples;
+        private long candidateStart;
+        internal bool Observe(int pid, long start)
+        {
+            if (pid <= 0 || start <= 0)
+            {
+                candidatePid = samples = 0; candidateStart = 0; return false;
+            }
+            if (pid != candidatePid || start != candidateStart)
+            {
+                candidatePid = pid; candidateStart = start; samples = 0;
+            }
+            return ++samples >= 2;
+        }
+    }
+
+    internal sealed class AutomaticGameDetector
+    {
+        private readonly GamePowerSettings settings;
+        private readonly FullscreenGameLatch latch = new FullscreenGameLatch();
+        private string[] roots = new string[0], titles = new string[0];
+        private DateTime refresh = DateTime.MinValue;
+        private int activePid;
+        private long activeStart;
+        private readonly int session;
+        internal string Status { get { return settings.DetectSteam ? "Auto detection ready" : "Manual only"; } }
+
+        internal AutomaticGameDetector(GamePowerSettings settings)
+        {
+            this.settings = settings;
+            using (Process self = Process.GetCurrentProcess()) session = self.SessionId;
+        }
+
+        internal string FindGame()
+        {
+            if (settings.DetectSteam && DateTime.UtcNow >= refresh)
+            {
+                roots = GameProcessDetector.GameLibraryRoots();
+                titles = GameProcessDetector.GameTitleDirectories();
+                refresh = DateTime.UtcNow.AddMinutes(2);
+            }
+            string known = GameProcessDetector.FindRunningGame(settings, roots, titles);
+            if (!settings.DetectSteam) return known;
+            if (activePid != 0)
+            {
+                try
+                {
+                    using (Process p = Process.GetProcessById(activePid))
+                        if (p.SessionId == session && !p.HasExited && p.StartTime.Ticks == activeStart)
+                            return known ?? p.ProcessName + " [fullscreen]";
+                }
+                catch { }
+                activePid = 0; activeStart = 0;
+                latch.Observe(0, 0);
+            }
+            if (known != null) { latch.Observe(0, 0); return known; }
+            try
+            {
+                int pid = FullscreenWindowDetector.ForegroundFullscreenPid();
+                if (pid > 0)
+                    using (Process p = Process.GetProcessById(pid))
+                    {
+                        if (p.SessionId == session && GameProcessDetector.EligibleFullscreenProcess(p.MainModule.FileName))
+                        {
+                            long start = p.StartTime.Ticks;
+                            if (latch.Observe(pid, start))
+                            {
+                                activePid = pid; activeStart = start;
+                                return p.ProcessName + " [fullscreen]";
+                            }
+                            return null;
+                        }
+                    }
+            }
+            catch { }
+            latch.Observe(0, 0);
+            return null;
         }
     }
 
@@ -1089,11 +1366,8 @@ namespace LegionGo2Installer
         private readonly Func<string> detectGame;
         private readonly Func<TimeSpan> elapsed;
 
-        static Func<string> MakeDetector(GamePowerSettings settings)
-        {
-            string[] roots = settings.DetectSteam ? GameProcessDetector.SteamGameRoots() : new string[0];
-            return delegate { return GameProcessDetector.FindRunningGame(settings, roots); };
-        }
+        private readonly AutomaticGameDetector automatic;
+        internal string DetectionInfo { get { return automatic == null ? "" : automatic.Status; } }
 
         static Func<TimeSpan> MakeClock()
         {
@@ -1102,7 +1376,11 @@ namespace LegionGo2Installer
         }
 
         internal GamePowerSession(GamePowerSettings s) : this(s.Idle, s.Gaming,
-            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, MakeDetector(s), MakeClock()) { }
+            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, null, MakeClock())
+        {
+            automatic = new AutomaticGameDetector(s);
+            detectGame = automatic.FindGame;
+        }
 
         // Testable without touching hardware or the registry.
         internal GamePowerSession(LegionThermalMode idle, LegionThermalMode gaming,
