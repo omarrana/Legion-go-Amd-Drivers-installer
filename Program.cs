@@ -1485,7 +1485,7 @@ namespace LegionGo2Installer
             if (powerSession != null || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy ||
                 !btnPowerEnable.Enabled) return;
             if (!startup && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
-                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every 3 seconds, returns to your selected desktop mode after 12 seconds without a game, "
+                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every second and switches as soon as one is detected, returns to your selected desktop mode after 12 seconds without a game, "
                 + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit. "
                 + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
@@ -1639,7 +1639,7 @@ namespace LegionGo2Installer
                 else if (!inPowerTray && powerSession != null && !running && !downloadingApp && !displayFixBusy && !powerStartupBusy && !trayExitRequested)
                     HideToPowerTray();
             };
-            powerTimer = new Timer { Interval = 3000 };
+            powerTimer = new Timer { Interval = GamePowerPolicy.PollIntervalMs };
             powerTimer.Tick += async delegate { await TickPowerAsync(); };
             btnDonate.Click += delegate
             {

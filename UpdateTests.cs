@@ -328,13 +328,13 @@ namespace LegionGo2Installer
             var external = new FullscreenWindowDetector.Rect(-2560, 0, 0, 1440);
             Assert(FullscreenWindowDetector.CoversMonitor(external, external, false), "External monitor coordinates supported.");
             var latch = new FullscreenGameLatch();
-            Assert(!latch.Observe(42, 100), "One sample cannot switch mode.");
-            Assert(latch.Observe(42, 100), "Two fullscreen samples detect game.");
-            Assert(!latch.Observe(42, 101), "PID reuse resets detection.");
-            Assert(!latch.Observe(0, 0), "Non-fullscreen resets detection.");
-            Assert(!latch.Observe(42, 101), "Dwell restarts.");
-            Assert(!latch.Observe(43, 102), "Changing foreground process resets dwell.");
-            Assert(latch.Observe(43, 102), "New fullscreen process detected after dwell.");
+            Assert(latch.Observe(42, 100), "First valid fullscreen sample activates immediately.");
+            Assert(latch.ActivePid == 42 && latch.Matches(42, 100), "Fullscreen process is tracked by PID and start time.");
+            Assert(!latch.Matches(42, 101), "Reused PID must not match the previous process.");
+            Assert(!latch.Observe(0, 0) && latch.ActivePid == 0, "Process exit clears detection.");
+            Assert(!latch.Observe(42, 0), "Invalid process identity ignored.");
+            Assert(latch.Observe(43, 102) && latch.Matches(43, 102), "New fullscreen process activates on first sample.");
+            Assert(GamePowerPolicy.PollIntervalMs == 1000 && GamePowerPolicy.ReturnDelaySeconds == 12, "One-second polling, unchanged desktop cooldown.");
 
             LegionThermalMode live = LegionThermalMode.Balanced;
             string running = null;
@@ -352,8 +352,8 @@ namespace LegionGo2Installer
             Assert(live == LegionThermalMode.Quiet && writes == 1, "Desktop begins in Quiet.");
             session.Tick();
             Assert(writes == 1, "No repeated writes.");
-            running = "Tekken"; time = TimeSpan.FromSeconds(3); session.Tick();
-            Assert(live == LegionThermalMode.Performance && writes == 2, "Game launch triggers Performance.");
+            running = "Tekken"; time = TimeSpan.FromSeconds(1); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == 2, "First detected game sample triggers Performance.");
             running = null; time = TimeSpan.FromSeconds(12); session.Tick();
             Assert(live == LegionThermalMode.Performance, "Cooldown preserves Performance.");
             running = "AnotherGame"; time = TimeSpan.FromSeconds(15); session.Tick();
@@ -375,7 +375,7 @@ namespace LegionGo2Installer
                 () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time);
             failing.Tick();
             Assert(failing.Paused && live == LegionThermalMode.Performance, "WMI failure pauses without repeated writes.");
-            Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/dwell, cooldown, transitions, external override and restore tests passed (in-memory).");
+            Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/immediate activation, cooldown, transitions, external override and restore tests passed (in-memory).");
         }
 
         static void TestPowerStartupAndTray()

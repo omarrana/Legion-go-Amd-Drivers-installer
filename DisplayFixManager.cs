@@ -1245,21 +1245,26 @@ namespace LegionGo2Installer
         }
     }
 
+    // Latch the first eligible fullscreen process until that process exits.
+    // No repeated-sample confirmation delay; keep the start time to avoid PID reuse.
     internal sealed class FullscreenGameLatch
     {
-        private int candidatePid, samples;
-        private long candidateStart;
+        internal int ActivePid { get; private set; }
+        internal long ActiveStart { get; private set; }
+
         internal bool Observe(int pid, long start)
         {
             if (pid <= 0 || start <= 0)
             {
-                candidatePid = samples = 0; candidateStart = 0; return false;
+                ActivePid = 0; ActiveStart = 0; return false;
             }
-            if (pid != candidatePid || start != candidateStart)
-            {
-                candidatePid = pid; candidateStart = start; samples = 0;
-            }
-            return ++samples >= 2;
+            ActivePid = pid; ActiveStart = start;
+            return true;
+        }
+
+        internal bool Matches(int pid, long start)
+        {
+            return ActivePid != 0 && pid == ActivePid && start == ActiveStart;
         }
     }
 
@@ -1269,8 +1274,6 @@ namespace LegionGo2Installer
         private readonly FullscreenGameLatch latch = new FullscreenGameLatch();
         private string[] roots = new string[0], titles = new string[0];
         private DateTime refresh = DateTime.MinValue;
-        private int activePid;
-        private long activeStart;
         private readonly int session;
         internal string Status { get { return settings.DetectSteam ? "Auto detection ready" : "Manual only"; } }
 
@@ -1290,16 +1293,15 @@ namespace LegionGo2Installer
             }
             string known = GameProcessDetector.FindRunningGame(settings, roots, titles);
             if (!settings.DetectSteam) return known;
-            if (activePid != 0)
+            if (latch.ActivePid != 0)
             {
                 try
                 {
-                    using (Process p = Process.GetProcessById(activePid))
-                        if (p.SessionId == session && !p.HasExited && p.StartTime.Ticks == activeStart)
+                    using (Process p = Process.GetProcessById(latch.ActivePid))
+                        if (p.SessionId == session && !p.HasExited && latch.Matches(p.Id, p.StartTime.Ticks))
                             return known ?? p.ProcessName + " [fullscreen]";
                 }
                 catch { }
-                activePid = 0; activeStart = 0;
                 latch.Observe(0, 0);
             }
             if (known != null) { latch.Observe(0, 0); return known; }
@@ -1314,7 +1316,6 @@ namespace LegionGo2Installer
                             long start = p.StartTime.Ticks;
                             if (latch.Observe(pid, start))
                             {
-                                activePid = pid; activeStart = start;
                                 return p.ProcessName + " [fullscreen]";
                             }
                             return null;
@@ -1564,6 +1565,7 @@ namespace LegionGo2Installer
 
     internal sealed class GamePowerPolicy
     {
+        internal const int PollIntervalMs = 1000;
         internal const int ReturnDelaySeconds = 12;
         private readonly LegionThermalMode idle, gaming;
         private bool sawGame;
