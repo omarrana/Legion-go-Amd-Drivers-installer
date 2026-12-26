@@ -43,6 +43,10 @@ try {
     Require (Test-Path $desktopLink) 'Desktop shortcut missing.'
     Require (Test-Path $key) 'Installed Apps registration missing.'
     Require (!(Exists-Task $task)) 'Setup must not create a startup task without consent.'
+    & .\UpdateTests.exe --test-installed-startup $app
+    Require ($LASTEXITCODE -eq 0) 'Installed startup task registration or migration test failed.'
+    Require (!(Exists-Task $task)) 'Startup integration test must remove its task.'
+
     Register-DisabledFixture $task $app
     Register-DisabledFixture $otherTask (Join-Path $env:RUNNER_TEMP 'portable\LegionGo2-Installer.exe')
     Require (Exists-Task $task) 'Could not create disabled startup test fixture.'

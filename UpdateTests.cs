@@ -394,6 +394,14 @@ namespace LegionGo2Installer
             Assert(!PowerStartupManager.CanModify(FileSystemRights.ReadAndExecute), "Read-only access allowed.");
             string xml = PowerStartupManager.TaskXml(path, sid);
             Assert(PowerStartupManager.VerifiedTaskPath(xml, sid, root) == path, "Task definition round-trip.");
+            const string oldPath = @"C:\Program Files\Old Portable\LegionGo2-Installer.exe";
+            var portable = new PowerStartupManager.State { Present = true, Enabled = true, Path = oldPath };
+            Assert(!PowerStartupManager.IsConfiguredFor(path, portable), "Old portable task must not be shown checked in the installed app.");
+            Assert(PowerStartupManager.IsConfiguredFor(oldPath, portable), "Old portable task remains correctly displayed in that copy.");
+            Assert(!PowerStartupManager.CanRetarget(path, portable, null), "No silent task migration.");
+            Assert(!PowerStartupManager.CanRetarget(path, portable, path), "Wrong confirmed target cannot migrate a task.");
+            Assert(PowerStartupManager.CanRetarget(path, portable, oldPath), "Exact confirmed previous path allows migration.");
+
             AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("--power-monitor", "--unexpected"), sid, root), "Unexpected arguments rejected.");
             AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("HighestAvailable", "LeastPrivilege"), sid, root), "Unexpected run level rejected.");
             AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("LegionGo2-Installer.exe", "LegionGo2-Installer.cmd"), sid, root), "Unexpected executable rejected.");
@@ -410,8 +418,39 @@ namespace LegionGo2Installer
             Console.WriteLine("Task Scheduler COM query succeeded; sign-in task present: " + result.Present);
         }
 
-        static void Main()
+        // Runs only in the disposable Windows build VM after setup. Does not
+        // execute the installed application or interact with Lenovo hardware.
+        static void TestInstalledStartup(string executable)
         {
+            Assert(!PowerStartupManager.ReadState().Present, "Expected no existing startup task in clean CI.");
+            string oldPath = Path.Combine(Path.GetDirectoryName(executable), "CI-portable-copy.exe");
+            try
+            {
+                File.Copy(executable, oldPath);
+                var portable = PowerStartupManager.SetEnabled(oldPath, true);
+                Assert(PowerStartupManager.CanStartMonitoring(oldPath, portable), "Portable fixture task verifies.");
+                Assert(!PowerStartupManager.IsConfiguredFor(executable, portable), "Installed app must not show legacy task as checked.");
+                AssertThrows(() => PowerStartupManager.SetEnabled(executable, true), "Cannot retarget without confirmation.");
+                var installed = PowerStartupManager.SetEnabled(executable, true, oldPath);
+                Assert(PowerStartupManager.CanStartMonitoring(executable, installed), "Actual installed EXE passes ACL and startup task validation.");
+                Assert(PowerStartupManager.TargetsPath(executable, PowerStartupManager.ReadState()), "Actual Task Scheduler action points to installed EXE.");
+                Console.WriteLine("Installed startup: real task registration, protected path, confirmed migration and verification passed.");
+            }
+            finally
+            {
+                PowerStartupManager.SetEnabled(executable, false);
+                if (File.Exists(oldPath)) File.Delete(oldPath);
+            }
+            Assert(!PowerStartupManager.ReadState().Present, "Temporary startup test task removed.");
+        }
+
+        static void Main(string[] args)
+        {
+            if (args.Length == 2 && args[0] == "--test-installed-startup")
+            {
+                TestInstalledStartup(args[1]);
+                return;
+            }
             TestLayout();
             TestUsb4BootFix();
             TestNvidiaCode43();

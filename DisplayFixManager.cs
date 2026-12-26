@@ -1343,6 +1343,7 @@ namespace LegionGo2Installer
         {
             internal bool Present, Enabled;
             internal string Path;
+            internal int? LastResult;
         }
 
         internal static bool IsProgramFilesPath(string path, string programFiles)
@@ -1508,22 +1509,39 @@ namespace LegionGo2Installer
             if (task == null) return new State();
             try
             {
-                return new State
+                var state = new State
                 {
                     Present = true,
                     Enabled = Convert.ToBoolean(Get(task, "Enabled")),
                     Path = VerifiedTaskPath((string)Get(task, "Xml"), CurrentSid, ProgramFiles)
                 };
+                try { state.LastResult = Convert.ToInt32(Get(task, "LastTaskResult")); }
+                catch { } // Optional diagnostic; configuration verification is authoritative.
+                return state;
             }
             finally { Release(task); }
         }
 
         internal static State ReadState() { return InTaskFolder<State>(Read); }
 
+        internal static bool TargetsPath(string path, State state)
+        {
+            return state != null && state.Present &&
+                string.Equals(System.IO.Path.GetFullPath(path), state.Path, StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static bool IsConfiguredFor(string path, State state)
         {
-            return state != null && state.Present && state.Enabled &&
-                string.Equals(System.IO.Path.GetFullPath(path), state.Path, StringComparison.OrdinalIgnoreCase);
+            return TargetsPath(path, state) && state.Enabled;
+        }
+
+        // Retarget only a verified existing task and only when its exact old path
+        // matches what the user confirmed. Never silently migrate an elevated task.
+        internal static bool CanRetarget(string path, State before, string confirmedPreviousPath)
+        {
+            return before == null || !before.Present || TargetsPath(path, before) ||
+                (!string.IsNullOrEmpty(confirmedPreviousPath) &&
+                string.Equals(before.Path, confirmedPreviousPath, StringComparison.OrdinalIgnoreCase));
         }
 
         internal static bool CanStartMonitoring(string path, State state)
@@ -1533,7 +1551,7 @@ namespace LegionGo2Installer
             return true;
         }
 
-        internal static State SetEnabled(string path, bool enable)
+        internal static State SetEnabled(string path, bool enable, string confirmedPreviousPath = null)
         {
             if (enable) ValidateProtectedExecutable(path);
             return InTaskFolder(delegate(object folder)
@@ -1546,8 +1564,8 @@ namespace LegionGo2Installer
                     if (after.Present) throw new InvalidOperationException("The startup task could not be removed.");
                     return after;
                 }
-                if (before.Present && !string.Equals(before.Path, System.IO.Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("Disable the existing startup configuration before selecting a different executable location.");
+                if (!CanRetarget(path, before, confirmedPreviousPath))
+                    throw new InvalidOperationException("The startup task points to a different executable. Confirm the previous path before changing it.");
                 object task = null;
                 try
                 {

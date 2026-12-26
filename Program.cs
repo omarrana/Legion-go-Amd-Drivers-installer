@@ -1402,13 +1402,19 @@ namespace LegionGo2Installer
             updatingStartupCheckbox = true;
             try
             {
-                chkPowerStartup.Checked = powerStartup != null && powerStartup.Enabled;
+                string path = Application.ExecutablePath;
+                bool current = PowerStartupManager.TargetsPath(path, powerStartup);
+                bool other = powerStartup != null && powerStartup.Present && !current;
+                chkPowerStartup.Checked = PowerStartupManager.IsConfiguredFor(path, powerStartup);
+                chkPowerStartup.Text = other ? "Start monitoring with Windows (move from old copy)" : "Start monitoring with Windows";
                 chkPowerStartup.Enabled = powerStartup != null && !powerStartupBusy && !powerBusy &&
                     !running && !downloadingApp && !displayFixBusy &&
                     (powerStartup.Present || (powerSession != null && !powerSession.Paused));
                 if (detailTips != null)
                     detailTips.SetToolTip(chkPowerStartup, powerStartup == null ? "Windows startup status could not be verified." :
-                        powerStartup.Present ? "Startup executable: " + powerStartup.Path :
+                        powerStartup.Present ? (other ? "Startup points to a different copy. Check to move it to this app.\n" : "") +
+                            "Startup executable: " + powerStartup.Path +
+                            (powerStartup.LastResult.HasValue ? "\nLast run result: 0x" + unchecked((uint)powerStartup.LastResult.Value).ToString("X8") : "") :
                         "Enable automatic switching first. Windows startup requires a protected Program Files installation.");
             }
             finally { updatingStartupCheckbox = false; }
@@ -1418,7 +1424,16 @@ namespace LegionGo2Installer
         {
             powerStartupBusy = true;
             UpdatePowerControls();
-            try { powerStartup = await Task.Run(() => PowerStartupManager.ReadState()); }
+            try
+            {
+                powerStartup = await Task.Run(() => PowerStartupManager.ReadState());
+                if (powerStartup.Present)
+                {
+                    AppendLog("Windows startup executable: " + powerStartup.Path +
+                        (powerStartup.LastResult.HasValue ? " | Last task result: 0x" + unchecked((uint)powerStartup.LastResult.Value).ToString("X8") : ""),
+                        PowerStartupManager.TargetsPath(Application.ExecutablePath, powerStartup) ? UI.Muted : UI.Warn);
+                }
+            }
             catch (Exception ex)
             {
                 powerStartup = null;
@@ -1430,12 +1445,18 @@ namespace LegionGo2Installer
         async Task ChangePowerStartupAsync(bool requested)
         {
             if (updatingStartupCheckbox || powerStartupBusy || powerStartup == null) return;
-            if (requested == powerStartup.Enabled) return;
+            string executable = Application.ExecutablePath;
+            if (requested == PowerStartupManager.IsConfiguredFor(executable, powerStartup)) return;
+            string previousPath = requested && powerStartup.Present && !PowerStartupManager.TargetsPath(executable, powerStartup)
+                ? powerStartup.Path : null;
             string prompt = requested
                 ? "Start automatic power switching at every sign-in to this Windows account?\n\n"
                     + "Task Scheduler will run this app with its required administrator privileges, initially minimized to the visible system tray. "
                     + "Only a protected Program Files installation is allowed. No password is stored. Turn this option off to remove the sign-in task."
                 : "Remove the Automatic Power Mode sign-in task? This does not stop monitoring in the current session.";
+            if (previousPath != null)
+                prompt = "Move the existing Windows startup task to this copy?\n\nOld executable:\n" + previousPath +
+                    "\n\nNew executable:\n" + executable + "\n\n" + prompt;
             if (MessageBox.Show(this, prompt, "Start with Windows", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
@@ -1445,8 +1466,7 @@ namespace LegionGo2Installer
             UpdatePowerControls();
             try
             {
-                string path = Application.ExecutablePath;
-                powerStartup = await Task.Run(() => PowerStartupManager.SetEnabled(path, requested));
+                powerStartup = await Task.Run(() => PowerStartupManager.SetEnabled(executable, requested, previousPath));
                 AppendLog(requested ? "Automatic Power Mode will start at Windows sign-in." :
                     "Automatic Power Mode startup task removed.", UI.Good);
             }
@@ -1706,7 +1726,11 @@ namespace LegionGo2Installer
                             await StartPowerAsync(true);
                             if (powerSession == null) RestoreFromPowerTray();
                         }
-                        else RestoreFromPowerTray();
+                        else
+                        {
+                            RestoreFromPowerTray();
+                            AppendLog("Automatic Power Mode startup not started: no verified sign-in task targets this executable.", UI.Warn);
+                        }
                     }
                     catch (Exception ex)
                     {
