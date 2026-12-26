@@ -13,6 +13,11 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.8 (test build)
+
+- **Automatic Power Mode (experimental):** switch the Lenovo firmware thermal preset when Steam games or selected game executables run, and return to the desktop preset after a short cooldown. Intended for Legion Go 1 and Go 2.
+- The app must remain open or minimized while monitoring; this test build adds no startup task or additional background executable.
+
 ## What's new in v1.0.7
 
 - **USB4 Windows boot fix (experimental):** a separate opt-in control in the eGPU view for handhelds using an external USB4 Windows SSD. Saves original driver startup settings before applying the community workaround, provides a restore action, and asks before restarting Windows.
@@ -115,6 +120,19 @@ Under **eGPU fix**, open **NVIDIA Code 43**. The app scans for present PCI NVIDI
 - This is an undocumented community workaround, not a universal or official NVIDIA fix. Code 43 may indicate an actual hardware, power, cable or driver fault. No NVIDIA driver files, security settings, or other adapter settings are modified. Create a system restore point beforehand.
 
 Credit: [nando4's community NVIDIA Error 43 fixer](https://egpu.io/nvidia-error43-fixer) and [documentation of the registry value](https://github.com/AleCyriaco/nvidia-error43-fix). The app implements its own targeted C# registry handling and does not bundle or redistribute either script. Real-device validation is still required.
+
+## Automatic Power Mode (experimental)
+
+Open **Power mode** in the sidebar. The default **Desktop / no game** profile is Quiet; the default **Gaming** profile is Performance. You can choose Quiet, Balanced or Performance for either. This uses the Lenovo firmware's preset thermal interface, not the Windows power plan. No custom TDP, embedded-controller writes or fan overrides are used.
+
+1. Leave Steam auto-detection enabled if using Steam. The app scans running processes in your Steam library game directories with an active window. For non-Steam games or games missed by this heuristic, choose **Add game .exe** and select the actual game executable, not the launcher. Settings and paths are stored locally for next time.
+2. Select **Enable automatic switching**. Keep the Control Center open or minimized. It checks every 3 seconds, switches while a detected game is running, and waits approximately 12 seconds after the last detected game before returning to your desktop profile.
+3. **Stop & restore** stops monitoring and restores the original preset if the current mode is still the mode the app applied. Normal app exit also attempts restoration. A manual change from Legion Space or another app pauses monitoring rather than fighting it. If the interface is unavailable, the mode is Custom, or the firmware does not confirm the requested mode, automation stops or pauses; review the setting manually. To resume, stop and enable again.
+4. Stop monitoring before installing drivers or updating the app. No auto-start or background service is installed in this test build; you must enable monitoring each session. Abrupt termination or Windows shutdown may leave the last selected preset active.
+
+Only detected Lenovo Legion Go 1 (83E1) and Go 2 (83N0/83N1) models are eligible for this first build. Game detection and transition logic are covered by in-memory automated tests; real-device WMI behavior and Legion Space coexistence require user testing. Steam detection is heuristic and may miss games or identify a game-folder launcher; exact executable selection offers a manual fallback.
+
+Credits: the Lenovo GameZone WMI interface is documented by the Legion Go community, including [Handheld Companion's Legion Go 2 implementation](https://github.com/Valkirie/HandheldCompanion/blob/main/HandheldCompanion/Devices/Lenovo/LegionGoTablet2.cs) and [community WMI mode examples](https://www.reddit.com/r/LegionGo/comments/1h6hzdt/). The switching, monitoring, game detection and UI here are independently implemented.
 
 ## Automatic Updates
 

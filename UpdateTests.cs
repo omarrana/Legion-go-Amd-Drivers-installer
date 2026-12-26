@@ -63,6 +63,17 @@ namespace LegionGo2Installer
                     new Rectangle(24, 316, 1088, 49), new Rectangle(24, 378, 538, 60),
                     new Rectangle(574, 378, 538, 60), new Rectangle(24, 451, 1088, 91) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 562), scale), scale);
+                AssertSeparated(new[] { new Rectangle(0, 0, 1136, 49), new Rectangle(0, 49, 1136, 31),
+                    new Rectangle(0, 92, 1136, 256), new Rectangle(0, 362, 1136, 292) }, page, scale);
+                AssertSeparated(new[] { new Rectangle(24, 9, 1088, 38), new Rectangle(24, 49, 1088, 47),
+                    new Rectangle(24, 98, 538, 28), new Rectangle(574, 98, 538, 28),
+                    new Rectangle(24, 127, 538, 52), new Rectangle(574, 127, 538, 52),
+                    new Rectangle(24, 188, 538, 54), new Rectangle(574, 188, 538, 54) },
+                    SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 256), scale), scale);
+                AssertSeparated(new[] { new Rectangle(24, 9, 1088, 35), new Rectangle(24, 47, 1088, 38),
+                    new Rectangle(24, 90, 1088, 94), new Rectangle(24, 192, 538, 52),
+                    new Rectangle(574, 192, 538, 52), new Rectangle(24, 250, 1088, 35) },
+                    SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 292), scale), scale);
                 Rectangle action = SurfaceGeometry.Rect(new Rectangle(1030, 14, 336, 64), scale);
                 Assert(action.Width > 100 && action.Height > 20, "Primary button must remain accessible.");
                 Console.WriteLine("Layout " + screen.Width + "x" + screen.Height + ": " +
@@ -275,11 +286,75 @@ namespace LegionGo2Installer
             Console.WriteLine("NVIDIA Code 43 device/key selection, eligibility and restore tests passed (in-memory).");
         }
 
+        static void TestAutomaticPowerMode()
+        {
+            Assert(LegionPowerManager.IsSupportedDevice("LENOVO", "83E1"), "Go 1 must match.");
+            Assert(LegionPowerManager.IsSupportedDevice("LENOVO", "83N0"), "Go 2 must match.");
+            Assert(LegionPowerManager.IsSupportedDevice("Lenovo", "83N1"), "Go 2 variant must match.");
+            Assert(!LegionPowerManager.IsSupportedDevice("Other", "83E1"), "Other manufacturers must not match.");
+            Assert(!LegionPowerManager.IsSupportedDevice("LENOVO", "83L3"), "Unverified Go S mode switching is blocked.");
+            Assert(!LegionPowerManager.IsPreset(255), "Custom firmware mode must not be written.");
+            string library = @"D:\SteamLibrary\steamapps\common";
+            string game = @"D:\SteamLibrary\steamapps\common\ExampleGame\Binaries\game.exe";
+            string manual = @"E:\Games\Example\game.exe";
+            Assert(GameProcessDetector.IsGame(game, true, new string[0], new[] { library }), "Steam window detected.");
+            Assert(!GameProcessDetector.IsGame(game, false, new string[0], new[] { library }), "Background helper without window ignored.");
+            Assert(!GameProcessDetector.IsGame(@"D:\SteamLibrary\steamapps\common-other\Game\game.exe", true, new string[0], new[] { library }), "Similar prefix rejected.");
+            Assert(!GameProcessDetector.IsGame(@"D:\SteamLibrary\steam.exe", true, new string[0], new[] { library }), "Steam client ignored.");
+            Assert(!GameProcessDetector.IsGame(@"D:\SteamLibrary\steamapps\common\game.exe", true, new string[0], new[] { library }), "Direct root exe ignored.");
+            Assert(GameProcessDetector.IsGame(manual, false, new[] { manual }, new string[0]), "Explicit game path detected even while starting.");
+            Assert(!GameProcessDetector.IsGame(@"C:\Other\game.exe", true, new[] { manual }, new string[0]), "Different executable with same filename ignored.");
+            var libraries = GameProcessDetector.ParseSteamLibraries(@"""libraryfolders"" { ""0"" { ""path"" ""C:\\Program Files (x86)\\Steam"" } ""1"" { ""path"" ""D:\\SteamLibrary"" } }");
+            Assert(libraries.SequenceEqual(new[] { @"C:\Program Files (x86)\Steam", @"D:\SteamLibrary" }), "Steam VDF paths unescape correctly.");
+
+            LegionThermalMode live = LegionThermalMode.Balanced;
+            string running = null;
+            TimeSpan time = TimeSpan.Zero;
+            int writes = 0;
+            Action<LegionThermalMode, LegionThermalMode> change = delegate(LegionThermalMode expected, LegionThermalMode target)
+            {
+                Assert(live == expected, "No external changes may be overwritten.");
+                live = target;
+                writes++;
+            };
+            var session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
+                () => live, change, () => running, () => time);
+            session.Tick();
+            Assert(live == LegionThermalMode.Quiet && writes == 1, "Desktop begins in Quiet.");
+            session.Tick();
+            Assert(writes == 1, "No repeated writes.");
+            running = "Tekken"; time = TimeSpan.FromSeconds(3); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == 2, "Game launch triggers Performance.");
+            running = null; time = TimeSpan.FromSeconds(12); session.Tick();
+            Assert(live == LegionThermalMode.Performance, "Cooldown preserves Performance.");
+            running = "AnotherGame"; time = TimeSpan.FromSeconds(15); session.Tick();
+            Assert(writes == 2, "A second game extends the cooldown.");
+            running = null; time = TimeSpan.FromSeconds(27); session.Tick();
+            Assert(live == LegionThermalMode.Quiet && writes == 3, "Cooldown ends in Quiet.");
+            session.Stop();
+            Assert(live == LegionThermalMode.Balanced && writes == 4, "Clean stop restores original mode.");
+            session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
+                () => live, change, () => running, () => time);
+            session.Tick();
+            live = LegionThermalMode.Performance;
+            int before = writes;
+            session.Tick();
+            Assert(session.Paused && writes == before, "External mode change pauses automation.");
+            session.Stop();
+            Assert(live == LegionThermalMode.Performance && writes == before, "External mode change preserved on stop.");
+            var failing = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
+                () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time);
+            failing.Tick();
+            Assert(failing.Paused && live == LegionThermalMode.Performance, "WMI failure pauses without repeated writes.");
+            Console.WriteLine("Automatic Power Mode: device allow-list, Steam/manual detection, cooldown, transitions, external override and restore tests passed (in-memory).");
+        }
+
         static void Main()
         {
             TestLayout();
             TestUsb4BootFix();
             TestNvidiaCode43();
+            TestAutomaticPowerMode();
             TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +

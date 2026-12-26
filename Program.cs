@@ -488,6 +488,16 @@ namespace LegionGo2Installer
         Label lblNvidiaState, lblNvidiaId, lblNvidiaResult;
         NvidiaCode43Manager.State nvidiaState;
         bool nvidiaView;
+        Button btnPowerEnable, btnPowerStop, btnPowerAdd, btnPowerRemove;
+        ComboBox cmbPowerIdle, cmbPowerGaming;
+        CheckBox chkSteamGames;
+        ListBox lstPowerGames;
+        Label lblPowerStatus, lblPowerNote;
+        GamePowerSettings powerSettings;
+        GamePowerSession powerSession;
+        Timer powerTimer;
+        bool powerBusy;
+
 
         Usb4BootFixManager.State usb4State;
         Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
@@ -597,12 +607,12 @@ namespace LegionGo2Installer
             Card rail = dashboard.Box(root, 24, 116, 233, 654);
             dashboard.Label(rail, "CONTROL CENTER", 19, 12, 198, 32, 20, UI.Muted, true);
             dashboard.Label(rail, "Unofficial community tool", 19, 44, 195, 25, 16, UI.Muted, false);
-            navButtons = new Button[4];
-            string[] names = { "Install", "Updates", "Activity", "eGPU fix" };
+            navButtons = new Button[5];
+            string[] names = { "Install", "Updates", "Activity", "eGPU fix", "Power mode" };
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
-                Button b = dashboard.Button(rail, names[i], 15, 80 + i * 75, 203, 61, 24, false);
+                Button b = dashboard.Button(rail, names[i], 15, 80 + i * 62, 203, 53, 23, false);
                 b.Click += async delegate { SelectPage(index); if (index == 3) { if (nvidiaView) await ScanNvidiaAsync(); else await RefreshDisplayFixAsync(); } };
                 navButtons[i] = b;
             }
@@ -618,7 +628,7 @@ namespace LegionGo2Installer
 
             pageHost = new Panel { BackColor = UI.Bg };
             dashboard.Put(root, pageHost, 276, 116, 1136, 654);
-            pages = new Panel[4];
+            pages = new Panel[5];
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i] = new Panel { BackColor = UI.Bg, Visible = false };
@@ -732,6 +742,45 @@ namespace LegionGo2Installer
             lblNvidiaResult = dashboard.Label(nvidiaFixCard, "The setting is not an official NVIDIA fix and may not resolve a hardware or driver fault. Restart Windows after changes.", 24, 451, 1088, 91, 22, UI.Muted, false);
             nvidiaFixCard.Visible = false;
 
+            Panel power = pages[4];
+            dashboard.Label(power, "Automatic Power Mode", 0, 0, 1136, 49, 37, UI.Fg, true);
+            dashboard.Label(power, "Switch between Lenovo thermal presets when a game starts or closes.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            Card auto = dashboard.Box(power, 0, 92, 1136, 256);
+            dashboard.Label(auto, "Power profiles", 24, 9, 1088, 38, 29, UI.Fg, true);
+            lblPowerStatus = dashboard.Label(auto, "Disabled. Enable to start monitoring in this session.", 24, 49, 1088, 47, 22, UI.Accent2, true);
+            dashboard.Label(auto, "Desktop / no game", 24, 98, 538, 28, 21, UI.Muted, true);
+            dashboard.Label(auto, "Gaming", 574, 98, 538, 28, 21, UI.Muted, true);
+            cmbPowerIdle = new ComboBox { AccessibleName = "Desktop thermal mode" };
+            cmbPowerGaming = new ComboBox { AccessibleName = "Gaming thermal mode" };
+            foreach (ComboBox combo in new[] { cmbPowerIdle, cmbPowerGaming })
+            {
+                ScaledSurface.StyleCombo(combo);
+                combo.Items.Add(LegionThermalMode.Quiet);
+                combo.Items.Add(LegionThermalMode.Balanced);
+                combo.Items.Add(LegionThermalMode.Performance);
+            }
+            dashboard.Put(auto, cmbPowerIdle, 24, 127, 538, 52, 23, true);
+            dashboard.Put(auto, cmbPowerGaming, 574, 127, 538, 52, 23, true);
+            btnPowerEnable = dashboard.Button(auto, "Enable automatic switching", 24, 188, 538, 54, 22, true);
+            btnPowerStop = dashboard.Button(auto, "Stop && restore", 574, 188, 538, 54, 22, false);
+            Card games = dashboard.Box(power, 0, 362, 1136, 292);
+            dashboard.Label(games, "Game detection", 24, 9, 1088, 35, 29, UI.Fg, true);
+            chkSteamGames = new CheckBox { Text = "Automatically detect Steam games in library folders", ForeColor = UI.Fg, AutoSize = false };
+            dashboard.Put(games, chkSteamGames, 24, 47, 1088, 38, 22, true);
+            lstPowerGames = new ListBox { BackColor = UI.Console, ForeColor = UI.Fg,
+                HorizontalScrollbar = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle,
+                AccessibleName = "Additional game executables" };
+            dashboard.Put(games, lstPowerGames, 24, 90, 1088, 94, 20, false);
+            btnPowerAdd = dashboard.Button(games, "Add game .exe", 24, 192, 538, 52, 22, false);
+            btnPowerRemove = dashboard.Button(games, "Remove selected", 574, 192, 538, 52, 22, false);
+            lblPowerNote = dashboard.Label(games, "Keep this app open or minimized. Returns to desktop mode 12 seconds after the last game.", 24, 250, 1088, 35, 19, UI.Muted, false);
+            try { powerSettings = GamePowerSettings.Load(); }
+            catch { powerSettings = new GamePowerSettings(); }
+            cmbPowerIdle.SelectedItem = powerSettings.Idle;
+            cmbPowerGaming.SelectedItem = powerSettings.Gaming;
+            chkSteamGames.Checked = powerSettings.DetectSteam;
+            foreach (string gamePath in powerSettings.Games) lstPowerGames.Items.Add(gamePath);
+
             Card footer = dashboard.Box(root, 24, 786, 1388, 92);
             lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
             lblTime = dashboard.Label(footer, "", 686, 7, 116, 36, 21, UI.Muted, false);
@@ -787,7 +836,7 @@ namespace LegionGo2Installer
             detailTips.ReshowDelay = 100;
             detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
-                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result, lblNvidiaState, lblNvidiaId, lblNvidiaResult })
+                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result, lblNvidiaState, lblNvidiaId, lblNvidiaResult, lblPowerStatus, lblPowerNote })
             {
                 Label item = label;
                 detailTips.SetToolTip(item, item.Text);
@@ -1177,6 +1226,161 @@ namespace LegionGo2Installer
             if (changed) PromptRestart("NVIDIA Code 43 registry change");
         }
 
+        void UpdatePowerControls()
+        {
+            if (btnPowerEnable == null) return;
+            bool available = !powerBusy && !running && !downloadingApp && !displayFixBusy;
+            bool config = available && powerSession == null;
+            btnPowerEnable.Enabled = config && (chkSteamGames.Checked || lstPowerGames.Items.Count != 0);
+            btnPowerStop.Enabled = available && powerSession != null;
+            cmbPowerIdle.Enabled = cmbPowerGaming.Enabled = chkSteamGames.Enabled = lstPowerGames.Enabled = config;
+            btnPowerAdd.Enabled = config;
+            btnPowerRemove.Enabled = config && lstPowerGames.SelectedIndex >= 0;
+            btnPowerEnable.BackColor = btnPowerEnable.Enabled ? UI.Accent : UI.CardBorder;
+            btnPowerStop.BackColor = btnPowerStop.Enabled ? UI.Btn2 : UI.CardBorder;
+        }
+
+        void SavePowerSettings()
+        {
+            powerSettings.Idle = (LegionThermalMode)cmbPowerIdle.SelectedItem;
+            powerSettings.Gaming = (LegionThermalMode)cmbPowerGaming.SelectedItem;
+            powerSettings.DetectSteam = chkSteamGames.Checked;
+            powerSettings.Games.Clear();
+            foreach (string game in lstPowerGames.Items) powerSettings.Games.Add(game);
+            powerSettings.Save();
+        }
+
+        void AddPowerGames()
+        {
+            if (powerSession != null || powerBusy) return;
+            using (var dialog = new OpenFileDialog {
+                Title = "Select the actual game executable(s), not the game launcher",
+                Filter = "Game executable (*.exe)|*.exe", Multiselect = true, CheckFileExists = true })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                foreach (string name in dialog.FileNames)
+                {
+                    string path = GamePowerSettings.ExePath(name);
+                    if (path != null && !lstPowerGames.Items.Cast<string>().Contains(path, StringComparer.OrdinalIgnoreCase))
+                        lstPowerGames.Items.Add(path);
+                }
+            }
+            SavePowerSettingsFromUi();
+        }
+
+        void SavePowerSettingsFromUi()
+        {
+            if (powerSession != null || powerBusy) return;
+            try { SavePowerSettings(); }
+            catch (Exception ex)
+            {
+                lblPowerStatus.Text = "Could not save preferences: " + ex.Message;
+                lblPowerStatus.ForeColor = UI.Warn;
+            }
+            UpdatePowerControls();
+        }
+
+        void ShowPowerSession()
+        {
+            if (powerSession == null) return;
+            if (powerSession.Paused)
+            {
+                lblPowerStatus.Text = "Paused: " + powerSession.PauseReason;
+                lblPowerStatus.ForeColor = UI.Warn;
+                powerTimer.Stop();
+                AppendLog("Automatic Power Mode paused: " + powerSession.PauseReason, UI.Warn);
+                return;
+            }
+            lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " +
+                (powerSession.Game == null ? "No detected game" : "Game: " + powerSession.Game);
+            lblPowerStatus.ForeColor = UI.Good;
+        }
+
+        async Task StartPowerAsync()
+        {
+            if (powerSession != null || powerBusy || running || downloadingApp || displayFixBusy ||
+                !btnPowerEnable.Enabled) return;
+            if (MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
+                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every 3 seconds, returns to your selected desktop mode after 12 seconds without a game, "
+                + "and restores the original mode when stopped. If you manually change modes (including via Legion Space), monitoring pauses. Keep the app open or minimized. "
+                + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
+                "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            powerBusy = true;
+            lblPowerStatus.Text = "Checking Lenovo firmware interface...";
+            lblPowerStatus.ForeColor = UI.Muted;
+            UpdateUi();
+            try
+            {
+                SavePowerSettings();
+                powerSession = await Task.Run(delegate
+                {
+                    var session = new GamePowerSession(powerSettings);
+                    session.Tick();
+                    return session;
+                });
+                ShowPowerSession();
+                if (!powerSession.Paused) powerTimer.Start();
+            }
+            catch (Exception ex)
+            {
+                lblPowerStatus.Text = "Unavailable: " + ex.Message;
+                lblPowerStatus.ForeColor = UI.Warn;
+                AppendLog(lblPowerStatus.Text, UI.Warn);
+            }
+            finally { powerBusy = false; UpdateUi(); }
+        }
+
+        async Task TickPowerAsync()
+        {
+            if (powerSession == null || powerSession.Paused || powerBusy || running || downloadingApp || displayFixBusy) return;
+            powerBusy = true;
+            UpdatePowerControls();
+            try
+            {
+                LegionThermalMode before = powerSession.Expected;
+                await Task.Run(delegate { powerSession.Tick(); });
+                if (before != powerSession.Expected)
+                    AppendLog("Automatic Power Mode: " + before + " -> " + powerSession.Expected, UI.Good);
+                ShowPowerSession();
+            }
+            finally { powerBusy = false; UpdatePowerControls(); }
+        }
+
+        async Task<bool> StopPowerAsync()
+        {
+            if (powerSession == null) return true;
+            if (powerBusy) return false;
+            powerBusy = true;
+            powerTimer.Stop();
+            UpdatePowerControls();
+            try
+            {
+                string result = await Task.Run(delegate { return powerSession.Stop(); });
+                lblPowerStatus.Text = result;
+                lblPowerStatus.ForeColor = UI.Good;
+                AppendLog(result, UI.Good);
+                powerSession = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                lblPowerStatus.Text = "Monitoring stopped; could not restore: " + ex.Message;
+                lblPowerStatus.ForeColor = UI.Warn;
+                if (MessageBox.Show(this, "Could not verify or restore the original mode: " + ex.Message
+                    + "\n\nStop monitoring without restoring? You can change the thermal mode in Legion Space manually.",
+                    "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                {
+                    powerSession = null;
+                    lblPowerStatus.Text = "Stopped without restoration. Set the desired mode in Legion Space.";
+                    return true;
+                }
+                return false;
+            }
+            finally { powerBusy = false; UpdateUi(); }
+        }
+
         void FitWindowToScreen()
         {
             if (WindowState != FormWindowState.Normal) return;
@@ -1220,6 +1424,23 @@ namespace LegionGo2Installer
             };
             btnNvidiaApply.Click += async delegate { await RunNvidiaFixAsync(true); };
             btnNvidiaRestore.Click += async delegate { await RunNvidiaFixAsync(false); };
+            btnPowerEnable.Click += async delegate { await StartPowerAsync(); };
+            btnPowerStop.Click += async delegate { await StopPowerAsync(); };
+            btnPowerAdd.Click += delegate { AddPowerGames(); };
+            btnPowerRemove.Click += delegate
+            {
+                if (powerSession == null && !powerBusy && lstPowerGames.SelectedIndex >= 0)
+                {
+                    lstPowerGames.Items.RemoveAt(lstPowerGames.SelectedIndex);
+                    SavePowerSettingsFromUi();
+                }
+            };
+            lstPowerGames.SelectedIndexChanged += delegate { UpdatePowerControls(); };
+            cmbPowerIdle.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
+            cmbPowerGaming.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
+            chkSteamGames.CheckedChanged += delegate { SavePowerSettingsFromUi(); };
+            powerTimer = new Timer { Interval = 3000 };
+            powerTimer.Tick += async delegate { await TickPowerAsync(); };
             btnDonate.Click += delegate
             {
                 try
@@ -1286,16 +1507,34 @@ namespace LegionGo2Installer
                 lblTime.Text = string.Format("{0:00}:{1:00}", (int)t.TotalMinutes, t.Seconds);
             };
 
-            FormClosing += delegate(object s, FormClosingEventArgs e)
+            FormClosing += async delegate(object s, FormClosingEventArgs e)
             {
+                // Do not block Windows shutdown or start hardware changes during shutdown.
+                if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing)
+                {
+                    powerTimer.Stop();
+                    return;
+                }
+                if (powerBusy)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show(this, "Please wait for the thermal-mode check to finish.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 if (running || downloadingApp || displayFixBusy)
                 {
                     e.Cancel = true;
                     MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU or USB4 operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (powerSession != null)
+                {
+                    e.Cancel = true;
+                    if (await StopPowerAsync()) Close();
                 }
             };
-            FormClosed += delegate { CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
+            FormClosed += delegate { if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
         }
 
         protected override void OnLoad(EventArgs e)
@@ -1442,7 +1681,7 @@ namespace LegionGo2Installer
 
         async Task DownloadAppAsync()
         {
-            if (running || downloadingApp || checkingUpdates || displayFixBusy ||
+            if (running || downloadingApp || checkingUpdates || displayFixBusy || powerSession != null || powerBusy ||
                 appUpdate == null || !appUpdate.Available) return;
             AppUpdate update = appUpdate;
             if (!update.CanDownload)
@@ -1661,6 +1900,7 @@ namespace LegionGo2Installer
             Mode m = CurrentMode();
             bool idle = !running && !downloadingApp && !displayFixBusy;
             UpdateDisplayFixControls();
+            UpdatePowerControls();
 
             cmbDevice.Enabled = idle && !checkingUpdates;
             lblDevHint.Text = go2
@@ -1691,12 +1931,12 @@ namespace LegionGo2Installer
 
             btnDriverUpdate.Enabled = idle && !checkingUpdates && checkedDevice == cmbDevice.SelectedIndex &&
                 driverUpdate != null && driverUpdate.Releases != null && driverUpdate.Releases.Count > 0;
-            btnAppUpdate.Enabled = idle && !checkingUpdates && appUpdate != null && appUpdate.Available;
+            btnAppUpdate.Enabled = idle && powerSession == null && !powerBusy && !checkingUpdates && appUpdate != null && appUpdate.Available;
             btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Update && Restart";
             txtPath.ReadOnly = !(idle && NeedsInstaller());
             txtPath.ForeColor = (idle && NeedsInstaller()) ? UI.Fg : UI.Muted;
 
-            btnRun.Enabled = idle;
+            btnRun.Enabled = idle && powerSession == null && !powerBusy;
             btnCancel.Enabled = running;
             btnRun.BackColor = idle ? UI.Accent : UI.Btn2;
             btnCancel.BackColor = running ? Color.FromArgb(120, 48, 52) : UI.Btn2;
@@ -1770,7 +2010,7 @@ namespace LegionGo2Installer
 
         void StartRun()
         {
-            if (running || downloadingApp || displayFixBusy) return;
+            if (running || downloadingApp || displayFixBusy || powerSession != null || powerBusy) return;
             Mode m = CurrentMode();
 
             if (NeedsInstaller() && !ValidatePathHint(true))

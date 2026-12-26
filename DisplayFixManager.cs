@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
+using System.Threading;
 using System.Collections.Generic;
 using System.Management;
 using System.Text.RegularExpressions;
@@ -801,6 +803,354 @@ namespace LegionGo2Installer
                 Registry.LocalMachine.DeleteSubKey(BackupPath(a), true);
                 return target != state.Value;
             }
+        }
+    }
+
+    // Opt-in OEM thermal mode switching. Only Lenovo's three predefined
+    // presets are used; there is no direct EC, fan, voltage or TDP control.
+    // Interface reference: LENOVO_GAMEZONE_DATA / GetSmartFanMode / SetSmartFanMode,
+    // documented by the Legion Go community and used by Handheld Companion.
+    internal enum LegionThermalMode { Quiet = 1, Balanced = 2, Performance = 3 }
+
+    internal static class LegionPowerManager
+    {
+        internal static bool IsPreset(int mode) { return mode >= 1 && mode <= 3; }
+
+        internal static bool IsSupportedDevice(string manufacturer, string model)
+        {
+            return string.Equals(manufacturer, "LENOVO", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(model) && Regex.IsMatch(model.Trim(), @"^(83E1|83N0|83N1)[A-Z0-9]*$",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        internal static string RequireSupportedDevice()
+        {
+            using (var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS"))
+            {
+                string manufacturer = bios == null ? null : bios.GetValue("SystemManufacturer") as string;
+                string model = bios == null ? null : bios.GetValue("SystemProductName") as string;
+                if (!IsSupportedDevice(manufacturer, model))
+                    throw new InvalidOperationException("Automatic power mode is limited to detected Legion Go 1 and Go 2 models (83E1, 83N0, 83N1).");
+                return model;
+            }
+        }
+
+        static T WithGameZone<T>(Func<ManagementObject, T> action)
+        {
+            RequireSupportedDevice();
+            using (var search = new ManagementObjectSearcher(@"root\wmi",
+                "SELECT * FROM LENOVO_GAMEZONE_DATA"))
+            using (var rows = search.Get())
+            {
+                ManagementObject active = null;
+                try
+                {
+                    foreach (ManagementObject row in rows)
+                    {
+                        if (!(row["Active"] is bool) || !(bool)row["Active"]) { row.Dispose(); continue; }
+                        if (active != null)
+                        {
+                            row.Dispose();
+                            throw new InvalidOperationException("Multiple active Lenovo WMI instances. No mode was changed.");
+                        }
+                        active = row;
+                    }
+                    if (active == null) throw new InvalidOperationException("Lenovo thermal mode WMI interface is unavailable.");
+                    return action(active);
+                }
+                finally { if (active != null) active.Dispose(); }
+            }
+        }
+
+        static LegionThermalMode ReadFrom(ManagementObject device)
+        {
+            using (var result = device.InvokeMethod("GetSmartFanMode", null, null))
+            {
+                if (result == null || result["Data"] == null)
+                    throw new InvalidOperationException("Lenovo did not report a thermal mode.");
+                int mode = Convert.ToInt32(result["Data"]);
+                if (!IsPreset(mode))
+                    throw new InvalidOperationException("Current mode is Custom or unknown (" + mode + "). Select Quiet, Balanced or Performance in Legion Space first.");
+                return (LegionThermalMode)mode;
+            }
+        }
+
+        internal static LegionThermalMode ReadMode()
+        {
+            return WithGameZone(ReadFrom);
+        }
+
+        internal static void ChangeMode(LegionThermalMode expected, LegionThermalMode target)
+        {
+            if (!IsPreset((int)expected) || !IsPreset((int)target))
+                throw new InvalidOperationException("Unsupported thermal mode.");
+            WithGameZone(delegate(ManagementObject device)
+            {
+                if (ReadFrom(device) != expected)
+                    throw new InvalidOperationException("Thermal mode changed externally; no write was attempted.");
+                if (expected == target) return true;
+                using (var args = device.GetMethodParameters("SetSmartFanMode"))
+                {
+                    if (args == null) throw new InvalidOperationException("Lenovo thermal mode setter is unavailable.");
+                    args["Data"] = (uint)target;
+                    using (var output = device.InvokeMethod("SetSmartFanMode", args, null))
+                    {
+                        // Different BIOS versions report different method results;
+                        // authoritative verification is the actual mode readback.
+                    }
+                }
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    if (ReadFrom(device) == target) return true;
+                    Thread.Sleep(250);
+                }
+                throw new InvalidOperationException("Lenovo did not confirm the requested thermal mode. Monitoring paused.");
+            });
+        }
+    }
+
+    internal sealed class GamePowerSettings
+    {
+        private const string SettingsPath = @"Software\LegionGoAMDDriverToolkit\AutomaticPowerMode";
+        internal LegionThermalMode Idle = LegionThermalMode.Quiet;
+        internal LegionThermalMode Gaming = LegionThermalMode.Performance;
+        internal bool DetectSteam = true;
+        internal readonly List<string> Games = new List<string>();
+
+        internal static string ExePath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path) ||
+                    !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)) return null;
+                return Path.GetFullPath(path);
+            }
+            catch { return null; }
+        }
+
+        internal static GamePowerSettings Load()
+        {
+            var s = new GamePowerSettings();
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(SettingsPath))
+            {
+                if (k == null) return s;
+                object idle = k.GetValue("IdleMode"), gaming = k.GetValue("GamingMode"), steam = k.GetValue("DetectSteam");
+                if (idle is int && LegionPowerManager.IsPreset((int)idle)) s.Idle = (LegionThermalMode)(int)idle;
+                if (gaming is int && LegionPowerManager.IsPreset((int)gaming)) s.Gaming = (LegionThermalMode)(int)gaming;
+                if (steam is int) s.DetectSteam = (int)steam != 0;
+                foreach (string item in k.GetValue("Games") as string[] ?? new string[0])
+                {
+                    string path = ExePath(item);
+                    if (path != null && !s.Games.Contains(path, StringComparer.OrdinalIgnoreCase)) s.Games.Add(path);
+                }
+            }
+            return s;
+        }
+
+        internal void Save()
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(SettingsPath))
+            {
+                k.SetValue("IdleMode", (int)Idle, RegistryValueKind.DWord);
+                k.SetValue("GamingMode", (int)Gaming, RegistryValueKind.DWord);
+                k.SetValue("DetectSteam", DetectSteam ? 1 : 0, RegistryValueKind.DWord);
+                k.SetValue("Games", Games.ToArray(), RegistryValueKind.MultiString);
+            }
+        }
+    }
+
+    internal static class GameProcessDetector
+    {
+        internal static string[] ParseSteamLibraries(string text)
+        {
+            // Modern Steam libraryfolders.vdf lists each library's "path".
+            var paths = new List<string>();
+            foreach (Match m in Regex.Matches(text ?? "", @"""path""\s+""((?:[^""\\]|\\.)*)""", RegexOptions.IgnoreCase))
+                paths.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
+            return paths.ToArray();
+        }
+
+        internal static string[] SteamGameRoots()
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            foreach (string key in new[] { @"SOFTWARE\Valve\Steam", @"SOFTWARE\WOW6432Node\Valve\Steam" })
+            try
+            {
+                using (RegistryKey k = hive.OpenSubKey(key))
+                {
+                    if (k == null) continue;
+                    foreach (string value in new[] { "SteamPath", "InstallPath" })
+                    {
+                        string dir = k.GetValue(value) as string;
+                        if (!string.IsNullOrWhiteSpace(dir) && Path.IsPathRooted(dir)) paths.Add(Path.GetFullPath(dir));
+                    }
+                }
+            }
+            catch { }
+            var libraries = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+            foreach (string steam in paths)
+            {
+                try
+                {
+                    string vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
+                    if (!File.Exists(vdf) || new FileInfo(vdf).Length > 4 * 1024 * 1024) continue;
+                    foreach (string dir in ParseSteamLibraries(File.ReadAllText(vdf)))
+                        if (Path.IsPathRooted(dir)) libraries.Add(Path.GetFullPath(dir));
+                }
+                catch { }
+            }
+            return libraries.Select(d => Path.Combine(d, @"steamapps\common")).Where(Directory.Exists).ToArray();
+        }
+
+        internal static bool IsGame(string path, bool hasWindow, IEnumerable<string> explicitGames, IEnumerable<string> steamRoots)
+        {
+            path = GamePowerSettings.ExePath(path);
+            if (path == null) return false;
+            if (explicitGames.Contains(path, StringComparer.OrdinalIgnoreCase)) return true;
+            if (!hasWindow) return false;
+            foreach (string root in steamRoots)
+            {
+                string prefix = root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                if (!path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                string relative = path.Substring(prefix.Length);
+                if (relative.IndexOf(Path.DirectorySeparatorChar) < 0) continue; // must be inside a game folder
+                return true;
+            }
+            return false;
+        }
+
+        // Scan only this interactive Windows session; never execute or inject
+        // into detected processes. Steam folders are a heuristic, not a game database.
+        internal static string FindRunningGame(GamePowerSettings settings, string[] steamRoots)
+        {
+            int session;
+            using (Process self = Process.GetCurrentProcess()) session = self.SessionId;
+            Process[] processes = Process.GetProcesses();
+            try
+            {
+                foreach (Process p in processes)
+                {
+                    try
+                    {
+                        if (p.SessionId != session) continue;
+                        string path = p.MainModule.FileName;
+                        if (IsGame(path, p.MainWindowHandle != IntPtr.Zero, settings.Games, steamRoots))
+                            return Path.GetFileNameWithoutExtension(path);
+                    }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                    catch (NotSupportedException) { }
+                }
+                return null;
+            }
+            finally { foreach (Process p in processes) p.Dispose(); }
+        }
+    }
+
+    internal sealed class GamePowerPolicy
+    {
+        internal const int ReturnDelaySeconds = 12;
+        private readonly LegionThermalMode idle, gaming;
+        private bool sawGame;
+        private TimeSpan lastGame;
+        internal GamePowerPolicy(LegionThermalMode idleMode, LegionThermalMode gamingMode)
+        {
+            if (!LegionPowerManager.IsPreset((int)idleMode) || !LegionPowerManager.IsPreset((int)gamingMode))
+                throw new ArgumentException("Only Lenovo preset thermal modes are supported.");
+            idle = idleMode; gaming = gamingMode;
+        }
+        internal LegionThermalMode Target(bool gameRunning, TimeSpan elapsed)
+        {
+            if (gameRunning) { sawGame = true; lastGame = elapsed; return gaming; }
+            return sawGame && elapsed - lastGame < TimeSpan.FromSeconds(ReturnDelaySeconds) ? gaming : idle;
+        }
+
+        internal static bool CanRestore(LegionThermalMode observed, LegionThermalMode lastApplied, bool manualOverride)
+        {
+            return !manualOverride && observed == lastApplied;
+        }
+    }
+
+    // One session owns only preset transitions it can confirm. User changes
+    // take priority; on clean stop restore the original preset when still ours.
+    internal sealed class GamePowerSession
+    {
+        internal readonly LegionThermalMode Original;
+        internal LegionThermalMode Expected { get; private set; }
+        internal bool Paused { get; private set; }
+        internal string PauseReason { get; private set; }
+        internal string Game { get; private set; }
+        internal LegionThermalMode LastObserved { get; private set; }
+        private bool manualOverride;
+        private readonly GamePowerPolicy policy;
+        private readonly Func<LegionThermalMode> readMode;
+        private readonly Action<LegionThermalMode, LegionThermalMode> changeMode;
+        private readonly Func<string> detectGame;
+        private readonly Func<TimeSpan> elapsed;
+
+        static Func<string> MakeDetector(GamePowerSettings settings)
+        {
+            string[] roots = settings.DetectSteam ? GameProcessDetector.SteamGameRoots() : new string[0];
+            return delegate { return GameProcessDetector.FindRunningGame(settings, roots); };
+        }
+
+        static Func<TimeSpan> MakeClock()
+        {
+            Stopwatch clock = Stopwatch.StartNew();
+            return delegate { return clock.Elapsed; };
+        }
+
+        internal GamePowerSession(GamePowerSettings s) : this(s.Idle, s.Gaming,
+            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, MakeDetector(s), MakeClock()) { }
+
+        // Testable without touching hardware or the registry.
+        internal GamePowerSession(LegionThermalMode idle, LegionThermalMode gaming,
+            Func<LegionThermalMode> read, Action<LegionThermalMode, LegionThermalMode> write,
+            Func<string> detector, Func<TimeSpan> clock)
+        {
+            policy = new GamePowerPolicy(idle, gaming);
+            readMode = read; changeMode = write; detectGame = detector; elapsed = clock;
+            Original = Expected = LastObserved = readMode();
+            if (!LegionPowerManager.IsPreset((int)Original)) throw new InvalidOperationException("Unsupported starting mode.");
+        }
+
+        internal void Tick()
+        {
+            if (Paused) return;
+            try
+            {
+                LastObserved = readMode();
+                if (LastObserved != Expected)
+                {
+                    manualOverride = true;
+                    Pause("Manual or external mode change detected. Monitoring paused.");
+                    return;
+                }
+                Game = detectGame();
+                LegionThermalMode target = policy.Target(Game != null, elapsed());
+                if (target != Expected)
+                {
+                    changeMode(Expected, target);
+                    Expected = LastObserved = target;
+                }
+            }
+            catch (Exception ex) { Pause(ex.Message); }
+        }
+
+        private void Pause(string reason)
+        {
+            Paused = true;
+            PauseReason = reason;
+        }
+
+        internal string Stop()
+        {
+            LegionThermalMode current = readMode();
+            if (!GamePowerPolicy.CanRestore(current, Expected, manualOverride))
+                return "Stopped. External mode preserved: " + current + ".";
+            if (current != Original) changeMode(current, Original);
+            return "Stopped. Original mode restored: " + Original + ".";
         }
     }
 }
