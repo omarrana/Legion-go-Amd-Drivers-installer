@@ -15,6 +15,8 @@ If this project helped you, you can [buy me a coffee via PayPal](https://www.pay
 
 ## What's new in v1.0.8
 
+- **App update notification:** a startup popup shows the installed and newer stable Control Center versions and offers to open Updates. When starting in the system tray, a Windows notification and tray menu item are used instead.
+
 - **Windows setup:** install to Program Files, with Start menu and optional desktop shortcuts and a standard Windows uninstaller. The portable EXE remains available.
 - **Automatic Power Mode (experimental):** switch the Lenovo firmware thermal preset on the first detected game (one-second polling), and return to the desktop preset after a 12-second cooldown. Intended for Legion Go 1 and Go 2.
 - **System tray:** close or minimize the window while monitoring to keep it running; double-click the tray icon to reopen, or choose **Exit & restore** to stop and quit.
@@ -155,7 +157,7 @@ The application automatically checks the following on startup:
 - Latest available AMD Adrenalin release.
 - Latest stable application release on GitHub.
 
-The **Check updates** button allows you to repeat these checks manually. When a confirmed newer AMD driver is found, the installer displays the installed and available versions and offers to open the Updates view. The popup appears once per release per app session. At startup, a confirmed current AMD driver also shows an up-to-date popup; ambiguous matches and failed checks do not claim the driver is current.
+The **Check updates** button allows you to repeat these checks manually. When a confirmed newer AMD driver is found, the installer displays the installed and available versions and offers to open the Updates view. The popup appears once per release per app session. At startup, a confirmed current AMD driver also shows an up-to-date popup; ambiguous matches and failed checks do not claim the driver is current. A separate app update popup appears once per newer stable application version per session, including after a manual check. When monitoring in the system tray, Windows notifications are used where enabled and an app update entry is shown in the tray menu. No popup is shown for an equal or older app version or a failed check. Missing or unverified assets are not installed; use GitHub Releases to review availability.
 
 Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 

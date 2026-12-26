@@ -484,6 +484,18 @@ namespace LegionGo2Installer
             AppUpdate update = AppUpdates.Parse(json);
             Assert(update.CanDownload && update.Size == 12345 && update.Sha256 == digest, "Verified newer app asset should be downloadable.");
             Assert(!AppUpdates.Parse(json.Replace(digest, "invalid")).CanDownload, "Missing/invalid hash must fail closed.");
+            var notifiedAppVersions = new HashSet<Version>();
+            Assert(!MainForm.TryMarkAppUpdateNotified(null, notifiedAppVersions), "Missing results must not notify.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(new AppUpdate { Status = "Offline" }, notifiedAppVersions), "Failed checks must not notify.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(new AppUpdate { Version = AppUpdates.CurrentVersion }, notifiedAppVersions), "Current app must not notify.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(new AppUpdate { Version = new Version(0, 0, 0, 0) }, notifiedAppVersions), "Older releases must not notify.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(AppUpdates.Parse(json.Replace("{\"tag_name\"", "{\"prerelease\":true,\"tag_name\"")), notifiedAppVersions), "Prereleases must not notify.");
+            Assert(MainForm.TryMarkAppUpdateNotified(update, notifiedAppVersions), "New stable version must notify once.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(AppUpdates.Parse(json), notifiedAppVersions), "Repeated checks for same version must not notify.");
+            var later = new AppUpdate { Version = new Version(update.Version.Major + 1, 0, 0, 0) };
+            Assert(!later.CanDownload && MainForm.TryMarkAppUpdateNotified(later, notifiedAppVersions), "A newer release without an asset must notify but cannot download.");
+            Assert(!MainForm.TryMarkAppUpdateNotified(update, notifiedAppVersions), "Previously notified versions remain suppressed.");
+
             Assert(!AppUpdates.Parse(json.Replace("github.com", "example.com")).CanDownload, "Unexpected origin must fail closed.");
             Assert(!AppUpdates.Parse("{\"tag_name\":\"#z1extreme\"}").Available, "Legacy tag must not produce an update.");
             Assert(!AppUpdates.Parse("{\"tag_name\":\"v2.0.0\",\"prerelease\":true}").Available, "Prereleases must not be offered.");

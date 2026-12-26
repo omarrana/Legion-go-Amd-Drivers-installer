@@ -510,7 +510,7 @@ namespace LegionGo2Installer
         readonly bool startPowerAtSignIn;
         NotifyIcon powerTray;
         ContextMenuStrip powerTrayMenu;
-        ToolStripMenuItem trayPowerStatus, trayStop, trayExit;
+        ToolStripMenuItem trayPowerStatus, trayStop, trayExit, trayAppUpdate;
         bool inPowerTray, trayHintShown, trayExitRequested;
         FormWindowState powerWindowState = FormWindowState.Maximized;
 
@@ -523,6 +523,7 @@ namespace LegionGo2Installer
         DriverUpdate driverUpdate;
         readonly HashSet<string> notifiedDriverReleases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         AppUpdate appUpdate;
+        readonly HashSet<Version> notifiedAppVersions = new HashSet<Version>();
         internal AppUpdate PendingAppRestart { get; private set; }
         internal string PendingAppRestartPath { get; private set; }
         bool checkingUpdates, downloadingApp;
@@ -1313,6 +1314,8 @@ namespace LegionGo2Installer
             powerTray.Text = "Legion Go Control Center | " + state;
             trayStop.Enabled = configured && !busy;
             trayExit.Enabled = !busy;
+            trayAppUpdate.Available = appUpdate != null && appUpdate.Available;
+            if (trayAppUpdate.Available) trayAppUpdate.Text = "App update available (v" + appUpdate.Version.ToString(3) + ")";
             if (!configured && !inPowerTray) powerTray.Visible = false;
         }
 
@@ -1325,15 +1328,21 @@ namespace LegionGo2Installer
                     powerTrayMenu = new ContextMenuStrip();
                     trayPowerStatus = new ToolStripMenuItem("Power mode") { Enabled = false };
                     var open = new ToolStripMenuItem("Open Control Center");
+                    trayAppUpdate = new ToolStripMenuItem("App update available") { Visible = false };
+                    trayAppUpdate.Click += delegate { RestoreFromPowerTray(); SelectPage(1); };
                     trayStop = new ToolStripMenuItem("Stop && restore");
                     trayExit = new ToolStripMenuItem("Exit && restore");
-                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayStop, trayExit });
+                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayAppUpdate, trayStop, trayExit });
                     open.Click += delegate { RestoreFromPowerTray(); };
                     trayStop.Click += async delegate { RestoreFromPowerTray(); await StopPowerAsync(); };
                     trayExit.Click += delegate { RestoreFromPowerTray(); trayExitRequested = true; Close(); };
                     powerTray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, ContextMenuStrip = powerTrayMenu };
                     powerTray.DoubleClick += delegate { RestoreFromPowerTray(); };
-                    powerTray.BalloonTipClicked += delegate { RestoreFromPowerTray(); };
+                    powerTray.BalloonTipClicked += delegate
+                    {
+                        RestoreFromPowerTray();
+                        if (appUpdate != null && appUpdate.Available) SelectPage(1);
+                    };
                 }
                 RefreshPowerTray();
                 powerTray.Visible = true;
@@ -1853,6 +1862,7 @@ namespace LegionGo2Installer
                 if (!IsDisposed) UpdateUi();
             }
             NotifyDriverUpdate(device, generation, startup);
+            NotifyAppUpdate();
         }
 
         void NotifyDriverUpdate(int device, int generation, bool startup)
@@ -1890,6 +1900,39 @@ namespace LegionGo2Installer
                 "Driver availability does not guarantee handheld compatibility.\n" +
                 "Open the Updates view to review the available release?";
             if (MessageBox.Show(this, message, "AMD driver update available", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+                SelectPage(1);
+        }
+
+        internal static bool TryMarkAppUpdateNotified(AppUpdate update, HashSet<Version> notified)
+        {
+            // A stable newer version may be announced before its downloadable asset
+            // has been published. The existing updater still requires asset validation.
+            return update != null && update.Available && notified.Add(update.Version);
+        }
+
+        void NotifyAppUpdate()
+        {
+            if (IsDisposed || running || downloadingApp || displayFixBusy ||
+                checkingUpdates || (!Visible && !inPowerTray) || !Enabled) return;
+            AppUpdate update = appUpdate;
+            if (!TryMarkAppUpdateNotified(update, notifiedAppVersions)) return;
+
+            string installed = AppUpdates.CurrentVersion.ToString(3);
+            string latest = update.Version.ToString(3);
+            string versions = "Installed: v" + installed + "\nAvailable: v" + latest;
+            string instructions = update.CanDownload ? "Review the update in the Updates view."
+                : "Verified download not listed yet; see GitHub Releases.";
+            if (powerSession != null) instructions += " Stop power monitoring before updating.";
+            if (inPowerTray)
+            {
+                ShowTrayNotification("Control Center update available",
+                    "v" + installed + " → v" + latest + ". " + instructions, ToolTipIcon.Info);
+                return;
+            }
+            if (MessageBox.Show(this, "A new version of Legion Go Control Center is available!\n\n" +
+                versions + "\n\n" + instructions + "\n\nOpen the Updates view?",
+                "Control Center update available", MessageBoxButtons.YesNo,
                 MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 SelectPage(1);
         }
