@@ -340,7 +340,7 @@ namespace LegionGo2Installer
             Assert(LegionPowerManager.IsSupportedDevice("Lenovo", "83N1"), "Go 2 variant must match.");
             Assert(!LegionPowerManager.IsSupportedDevice("Other", "83E1"), "Other manufacturers must not match.");
             Assert(!LegionPowerManager.IsSupportedDevice("LENOVO", "83L3"), "Unverified Go S mode switching is blocked.");
-            Assert(!LegionPowerManager.IsPreset(255), "Custom firmware mode must not be written.");
+            Assert(!LegionPowerManager.IsPreset(255) && LegionPowerManager.IsBatteryMode(255), "Custom is a distinct, battery-only configuration option.");
             string library = @"D:\SteamLibrary\steamapps\common";
             string game = @"D:\SteamLibrary\steamapps\common\ExampleGame\Binaries\game.exe";
             string manual = @"E:\Games\Example\game.exe";
@@ -438,6 +438,7 @@ namespace LegionGo2Installer
                 detectorFailure.PauseReason.Contains("NullReferenceException"), "Unexpected detector failure must pause safely with precise diagnostics.");
 
             TestPowerSourceSwitching();
+            TestBatteryEcoAndResume();
             Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/immediate activation, cooldown, transitions, external override and restore tests passed (in-memory).");
         }
 
@@ -495,6 +496,73 @@ namespace LegionGo2Installer
             session.Stop();
             Assert(live == LegionThermalMode.Quiet, "Clean stop restores the initial mode.");
             Console.WriteLine("AC/battery power policy: defaults, configurable presets, unknown source, plug/unplug, gaming precedence, cooldown, firmware/external changes and restore tests passed.");
+        }
+
+        static void TestBatteryEcoAndResume()
+        {
+            var eco = LegionThermalMode.Custom;
+            var policy = new GamePowerPolicy(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance);
+            Assert(LegionPowerManager.ModeName(eco) == "Eco (Custom)", "Custom mode label reflects the saved profile.");
+            Assert(!LegionPowerManager.IsBatteryMode(4) && !LegionPowerManager.IsBatteryMode(254), "Unexpected firmware modes remain blocked.");
+            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Unknown) == LegionThermalMode.Quiet,
+                "Unknown initial power source must not select Eco.");
+            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Offline) == eco, "Battery desktop selects Eco.");
+            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Balanced, "AC desktop never selects Eco.");
+            AssertThrows(() => new GamePowerPolicy(eco, LegionThermalMode.Balanced, eco), "Eco cannot be a gaming profile.");
+            AssertThrows(() => new GamePowerPolicy(eco, eco, LegionThermalMode.Performance), "Eco cannot be a plugged-in profile.");
+
+            LegionThermalMode live = LegionThermalMode.Quiet;
+            PowerLineStatus source = PowerLineStatus.Offline;
+            string game = null;
+            TimeSpan time = TimeSpan.Zero;
+            int writes = 0;
+            Action<LegionThermalMode, LegionThermalMode> change = (a, b) =>
+                { Assert(live == a, "Verify mode before switching."); live = b; writes++; };
+            var session = new GamePowerSession(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, change, () => game, () => time, () => source);
+            session.Tick();
+            Assert(live == eco && writes == 1, "Battery idle selects the stored Custom profile once.");
+            session.Tick();
+            Assert(writes == 1, "No repeated Custom writes.");
+            source = PowerLineStatus.Online; session.Tick();
+            Assert(live == LegionThermalMode.Balanced && writes == 2, "Plugging in selects Balanced.");
+            source = PowerLineStatus.Offline; session.Tick();
+            Assert(live == eco && writes == 3, "Unplugging returns to Eco.");
+            game = "Game"; time = TimeSpan.FromSeconds(1); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == 4, "Gaming overrides Eco immediately.");
+            game = null; time = TimeSpan.FromSeconds(12); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == 4, "Eco honors the gaming cooldown.");
+            time = TimeSpan.FromSeconds(13); session.Tick();
+            Assert(live == eco && writes == 5, "Game exit returns to Eco on battery.");
+            bool restored;
+            session.Stop(out restored);
+            Assert(restored && live == LegionThermalMode.Quiet, "Clean stop restores the initial factory preset.");
+
+            // Exit only can leave Custom active. Opening again must accept the
+            // current profile as the new session's baseline, not reject it.
+            live = eco;
+            session = new GamePowerSession(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, change, () => game, () => time, () => source);
+            int before = writes;
+            session.Tick();
+            Assert(!session.Paused && session.Original == eco && writes == before, "Reopen from Custom without redundant writes.");
+            source = PowerLineStatus.Online; session.Tick();
+            Assert(live == LegionThermalMode.Balanced, "Resume from Custom still responds to AC changes.");
+            live = LegionThermalMode.Quiet; before = writes; session.Tick();
+            Assert(session.Paused, "An external override still pauses Eco automation.");
+            session.Stop(out restored);
+            Assert(!restored && live == LegionThermalMode.Quiet && writes == before, "External override is preserved.");
+
+            Assert(!new GamePowerSettings().ResumeOnLaunch, "No automatic resume without prior consent.");
+            Assert(!GamePowerSettings.DecodeResumeOnLaunch(null) && !GamePowerSettings.DecodeResumeOnLaunch(0) &&
+                !GamePowerSettings.DecodeResumeOnLaunch(2) && !GamePowerSettings.DecodeResumeOnLaunch("1"),
+                "Only an explicit DWORD value of one enables automatic resume.");
+            Assert(GamePowerSettings.DecodeResumeOnLaunch(1), "Saved opt-in enables resume.");
+            Assert(GamePowerPolicy.KeepResumeAfterStop(true, true, true), "Safe update preserves active monitoring preference.");
+            Assert(!GamePowerPolicy.KeepResumeAfterStop(false, true, true), "Explicit stop clears preference.");
+            Assert(!GamePowerPolicy.KeepResumeAfterStop(true, false, true), "Update never invents consent.");
+            Assert(!GamePowerPolicy.KeepResumeAfterStop(true, true, false), "Update does not resume after external override or failed restore.");
+            Console.WriteLine("Battery Eco and resume policy: battery-only selection, AC/game priority, cooldown, restart baseline, override/restore and consent checks passed (in-memory).");
         }
 
         static void TestAppUpdateWhileMonitoring()

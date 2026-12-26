@@ -782,10 +782,10 @@ namespace LegionGo2Installer
 
             Panel power = pages[4];
             dashboard.Label(power, "Automatic Power Mode", 0, 0, 1136, 49, 37, UI.Fg, true);
-            dashboard.Label(power, "Switch Lenovo thermal presets by power source and game activity.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            dashboard.Label(power, "Eco uses the saved Legion Space Custom TDP (set it to 12 W first).", 0, 49, 1136, 31, 22, UI.Muted, false);
             Card auto = dashboard.Box(power, 0, 92, 1136, 256);
             dashboard.Label(auto, "Power profiles", 24, 9, 1088, 38, 29, UI.Fg, true);
-            lblPowerStatus = dashboard.Label(auto, "Disabled. Enable to start monitoring in this session.", 24, 49, 1088, 47, 22, UI.Accent2, true);
+            lblPowerStatus = dashboard.Label(auto, "Disabled. Enable automatic switching to start monitoring.", 24, 49, 1088, 47, 22, UI.Accent2, true);
             dashboard.Label(auto, "Battery / desktop", 24, 98, 352, 28, 21, UI.Muted, true);
             dashboard.Label(auto, "Plugged in / desktop", 392, 98, 352, 28, 21, UI.Muted, true);
             dashboard.Label(auto, "Gaming", 760, 98, 352, 28, 21, UI.Muted, true);
@@ -799,6 +799,14 @@ namespace LegionGo2Installer
                 combo.Items.Add(LegionThermalMode.Balanced);
                 combo.Items.Add(LegionThermalMode.Performance);
             }
+            // The fourth choice is intentionally absent from the AC and gaming lists.
+            cmbPowerIdle.Items.Insert(1, LegionThermalMode.Custom);
+            cmbPowerIdle.FormattingEnabled = true;
+            cmbPowerIdle.Format += delegate(object sender, ListControlConvertEventArgs e)
+            {
+                if (e.ListItem is LegionThermalMode)
+                    e.Value = LegionPowerManager.ModeName((LegionThermalMode)e.ListItem);
+            };
             dashboard.Put(auto, cmbPowerIdle, 24, 127, 352, 52, 23, true);
             dashboard.Put(auto, cmbPowerPluggedIn, 392, 127, 352, 52, 23, true);
             dashboard.Put(auto, cmbPowerGaming, 760, 127, 352, 52, 23, true);
@@ -879,6 +887,7 @@ namespace LegionGo2Installer
             detailTips.InitialDelay = 300;
             detailTips.ReshowDelay = 100;
             detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
+            detailTips.SetToolTip(cmbPowerIdle, "Eco (Custom): set the battery Custom TDP to 12 W in Legion Space first. Control Center selects the saved profile; it does not set or verify the wattage.");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
                 lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result, lblNvidiaState, lblNvidiaId, lblNvidiaResult, lblPowerStatus, lblPowerNote })
             {
@@ -1698,7 +1707,7 @@ namespace LegionGo2Installer
             bool configured = powerSession != null;
             bool busy = powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy;
             string state = !configured ? "Stopped" : powerSession.Paused || (!powerBusy && !powerTimer.Enabled)
-                ? "Paused / stopped" : powerSession.LastObserved.ToString();
+                ? "Paused / stopped" : LegionPowerManager.ModeName(powerSession.LastObserved);
             trayPowerStatus.Text = "Power mode: " + state;
             powerTray.Text = "Legion Go Control Center | " + (configured ? state : usb4ProtectionEnabled ? "USB4 protection" : state);
             trayStop.Enabled = configured && !busy && !trayExitRequested;
@@ -1902,6 +1911,18 @@ namespace LegionGo2Installer
             if (powerStartup == null) await ReadPowerStartupAsync();
         }
 
+        void RememberPowerResume(bool enabled)
+        {
+            if (powerSettings.ResumeOnLaunch == enabled) return;
+            try { powerSettings.SetResumeOnLaunch(enabled); }
+            catch (Exception ex)
+            {
+                AppendLog("Could not save the power monitoring resume preference: " + ex.Message, UI.Warn);
+                MessageBox.Show(this, "Could not save the automatic switching preference. Review the setting next time you open Control Center.\n\n" + ex.Message,
+                    "Automatic Power Mode", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         void ShowPowerSession()
         {
             if (powerSession == null) return;
@@ -1910,6 +1931,7 @@ namespace LegionGo2Installer
                 lblPowerStatus.Text = "Paused: " + powerSession.PauseReason;
                 lblPowerStatus.ForeColor = UI.Warn;
                 powerTimer.Stop();
+                RememberPowerResume(false);
                 AppendLog("Automatic Power Mode paused: " + powerSession.PauseReason, UI.Warn);
                 if (!string.IsNullOrEmpty(powerSession.PauseDiagnostic))
                     AppendLog(powerSession.PauseDiagnostic, UI.Muted);
@@ -1918,20 +1940,23 @@ namespace LegionGo2Installer
                     ShowTrayNotification("Automatic Power Mode paused", "Open the tray icon to review the reason.", ToolTipIcon.Warning);
                 return;
             }
-            lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " + powerSession.PowerSourceInfo + " | " +
+            lblPowerStatus.Text = "Monitoring | " + LegionPowerManager.ModeName(powerSession.LastObserved) + " | " + powerSession.PowerSourceInfo + " | " +
                 (powerSession.Game == null ? "No game | " + powerSession.DetectionInfo : "Game: " + powerSession.Game);
             lblPowerStatus.ForeColor = UI.Good;
             RefreshPowerTray();
         }
 
-        async Task StartPowerAsync(bool startup = false)
+        async Task StartPowerAsync(bool startup = false, bool resume = false)
         {
             if (powerSession != null || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy ||
                 !btnPowerEnable.Enabled) return;
-            if (!startup && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
-                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every second and switches as soon as one is detected, returns after 12 seconds without a game to the desktop preset for the current power source (battery or plugged in), responds to power-source changes while on the desktop, "
+            if (!startup && !resume && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching, including when you reopen Control Center?\n\n"
+                + "The tool uses Quiet, Balanced, Performance and optionally Eco (Custom) for battery desktop. "
+                + (cmbPowerIdle.SelectedItem is LegionThermalMode && (LegionThermalMode)cmbPowerIdle.SelectedItem == LegionThermalMode.Custom
+                    ? "IMPORTANT: set the battery Custom TDP to 12 W in Legion Space first. Control Center selects your saved Custom profile, not a measured or enforced wattage.\n\n" : "")
+                + "It checks running games every second and switches as soon as one is detected, returns after 12 seconds without a game to the desktop preset for the current power source (battery or plugged in), responds to power-source changes while on the desktop, "
                 + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit and restore the original mode, or Exit only to keep the current mode. "
-                + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
+                + "This is experimental and does not write TDP limits, change Windows power plans or override fan settings. Exit only remembers monitoring; Stop & restore and Exit & restore forget it.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             powerBusy = true;
@@ -1950,6 +1975,7 @@ namespace LegionGo2Installer
                 ShowPowerSession();
                 if (!powerSession.Paused)
                 {
+                    RememberPowerResume(true);
                     powerTimer.Start();
                     EnsurePowerTray();
                 }
@@ -1960,6 +1986,7 @@ namespace LegionGo2Installer
             }
             catch (Exception ex)
             {
+                RememberPowerResume(false);
                 lblPowerStatus.Text = "Unavailable: " + ex.Message;
                 lblPowerStatus.ForeColor = UI.Warn;
                 AppendLog(lblPowerStatus.Text, UI.Warn);
@@ -1996,20 +2023,29 @@ namespace LegionGo2Installer
         {
             if (powerSession == null) return true;
             if (powerBusy || powerStartupBusy) return false;
+            bool rememberedActive = powerSettings.ResumeOnLaunch && !powerSession.Paused && powerTimer.Enabled;
             powerBusy = true;
             powerTimer.Stop();
+            if (!forAppUpdate) RememberPowerResume(false);
             UpdatePowerControls();
             try
             {
-                string result = await Task.Run(delegate { return powerSession.Stop(); });
-                lblPowerStatus.Text = result;
+                var result = await Task.Run(delegate
+                {
+                    bool restored;
+                    string message = powerSession.Stop(out restored);
+                    return Tuple.Create(message, restored);
+                });
+                RememberPowerResume(GamePowerPolicy.KeepResumeAfterStop(forAppUpdate, rememberedActive, result.Item2));
+                lblPowerStatus.Text = result.Item1;
                 lblPowerStatus.ForeColor = UI.Good;
-                AppendLog(result, UI.Good);
+                AppendLog(result.Item1, UI.Good);
                 powerSession = null;
                 return true;
             }
             catch (Exception ex)
             {
+                RememberPowerResume(false);
                 lblPowerStatus.Text = "Monitoring stopped; could not restore: " + ex.Message;
                 lblPowerStatus.ForeColor = UI.Warn;
                 if (forAppUpdate)
@@ -2183,6 +2219,12 @@ namespace LegionGo2Installer
                         AppendLog("Automatic Power Mode startup not started: " + ex.Message, UI.Warn);
                     }
                 }
+                else if (powerSettings.ResumeOnLaunch && powerSession == null)
+                {
+                    await StartPowerAsync(false, true);
+                    if (powerSession == null)
+                        AppendLog("Could not resume automatic switching; review Power mode and enable it again.", UI.Warn);
+                }
                 // Only remove a known previous application after the new UI starts.
                 string backupWarning = await Task.Run(() => AppUpdates.CleanupPrevious(Application.ExecutablePath));
                 if (!string.IsNullOrEmpty(backupWarning) && !IsDisposed) AppendLog(backupWarning, UI.Warn);
@@ -2233,9 +2275,11 @@ namespace LegionGo2Installer
                 {
                     // This is an explicit user choice, never the default close path.
                     // Busy operations were rejected above; no hardware tick can race this.
+                    if (powerSession != null)
+                        RememberPowerResume(!powerSession.Paused && powerTimer.Enabled);
                     powerTimer.Stop();
                     powerSession = null;
-                    AppendLog("Exit only selected: keeping the current Lenovo power mode.", UI.Muted);
+                    AppendLog("Exit only selected: keeping the current Lenovo mode and the saved automatic switching preference.", UI.Muted);
                     return;
                 }
                 if (powerSession != null)
@@ -2471,7 +2515,7 @@ namespace LegionGo2Installer
             string executable = Application.ExecutablePath;
             if (MessageBox.Show(this, "Update Legion Go Control Center to v" + update.Version.ToString(3)
                 + "?\n\nThis replaces the current executable in place and reopens the application. No driver or eGPU settings are changed."
-                + (powerSession != null ? "\n\nAutomatic Power Mode will stop safely before replacement, restoring the original mode where appropriate. You can enable monitoring again after the update." : "")
+                + (powerSession != null ? "\n\nAutomatic Power Mode will stop safely before replacement, restoring the original mode where appropriate. If active and safely restored, monitoring will resume when the updated app opens." : "")
                 + "\n\nCurrent file: " + executable
                 + "\n\nThe release is unsigned. Windows security checks remain enabled.",
                 "Update and restart", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
@@ -2511,7 +2555,9 @@ namespace LegionGo2Installer
                         lblAppUpdate.ForeColor = UI.Warn;
                         return;
                     }
-                    AppendLog("Power monitoring stopped for app update. Enable it again after restarting Control Center.", UI.Muted);
+                    AppendLog(powerSettings.ResumeOnLaunch
+                        ? "Power monitoring stopped for app update; it will resume when Control Center reopens."
+                        : "Power monitoring stopped for app update. Enable it again if desired.", UI.Muted);
                 }
                 await Task.Run(() => AppUpdates.InstallInPlace(update, executable, stage));
                 installed = true;
