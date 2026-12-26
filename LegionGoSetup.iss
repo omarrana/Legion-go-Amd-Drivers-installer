@@ -1,6 +1,6 @@
 ; Legion Go Control Center setup. Compile only after the application build/tests.
 #ifndef AppVersion
-  #define AppVersion "1.0.12"
+  #define AppVersion "1.0.13"
 #endif
 #define AppName "Legion Go Control Center"
 #define AppExe "LegionGo2-Installer.exe"

@@ -497,6 +497,26 @@ namespace LegionGo2Installer
             Console.WriteLine("AC/battery power policy: defaults, configurable presets, unknown source, plug/unplug, gaming precedence, cooldown, firmware/external changes and restore tests passed.");
         }
 
+        static void TestAppUpdateWhileMonitoring()
+        {
+            var current = AppUpdates.CurrentVersion;
+            var update = new AppUpdate { Version = new Version(current.Major, current.Minor, current.Build + 1, 0) };
+            Assert(MainForm.CanInvokeAppUpdate(false, false, false, false, update),
+                "An idle or actively monitoring app allows updates.");
+            Assert(MainForm.CanInvokeAppUpdate(false, false, true, true, update),
+                "A normal monitor tick must not grey out the update button.");
+            Assert(!MainForm.CanInvokeAppUpdate(false, false, true, false, update),
+                "An explicit power start/stop operation remains a blocker.");
+            Assert(!MainForm.CanInvokeAppUpdate(false, true, false, false, update),
+                "A startup-task operation remains a blocker.");
+            Assert(!MainForm.CanInvokeAppUpdate(true, false, true, true, update),
+                "Other driver, display and download operations take precedence.");
+            Assert(!MainForm.CanInvokeAppUpdate(false, false, false, false, null) &&
+                !MainForm.CanInvokeAppUpdate(false, false, false, false, new AppUpdate()),
+                "No newer version means no update button.");
+            Console.WriteLine("Application update eligibility while power monitoring and during a hardware tick passed.");
+        }
+
         static void TestPowerStartupAndTray()
         {
             const string root = @"C:\Program Files";
@@ -575,6 +595,7 @@ namespace LegionGo2Installer
             TestNvidiaCode43();
             TestAutomaticPowerMode();
             TestPowerStartupAndTray();
+            TestAppUpdateWhileMonitoring();
             TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +

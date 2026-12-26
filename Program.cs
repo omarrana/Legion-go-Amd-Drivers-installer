@@ -517,6 +517,9 @@ namespace LegionGo2Installer
         GamePowerSession powerSession;
         Timer powerTimer;
         bool powerBusy;
+        // A running monitor must not disable updating. Its current hardware
+        // tick can be awaited before any update-related restore.
+        TaskCompletionSource<bool> powerTickFinished;
         CheckBox chkPowerStartup;
         PowerStartupManager.State powerStartup;
         bool powerStartupBusy, updatingStartupCheckbox;
@@ -1645,6 +1648,7 @@ namespace LegionGo2Installer
             btnPowerStop.BackColor = btnPowerStop.Enabled ? UI.Btn2 : UI.CardBorder;
             RefreshPowerTray();
             RefreshPowerStartupControl();
+            RefreshAppUpdateButton();
         }
 
         void SavePowerSettings()
@@ -1950,6 +1954,8 @@ namespace LegionGo2Installer
         {
             if (powerSession == null || powerSession.Paused || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy) return;
             powerBusy = true;
+            var finished = new TaskCompletionSource<bool>();
+            powerTickFinished = finished;
             UpdatePowerControls();
             try
             {
@@ -1959,10 +1965,16 @@ namespace LegionGo2Installer
                     AppendLog("Automatic Power Mode: " + before + " -> " + powerSession.Expected, UI.Good);
                 ShowPowerSession();
             }
-            finally { powerBusy = false; UpdatePowerControls(); }
+            finally
+            {
+                powerBusy = false;
+                powerTickFinished = null;
+                try { UpdatePowerControls(); }
+                finally { finished.TrySetResult(true); }
+            }
         }
 
-        async Task<bool> StopPowerAsync()
+        async Task<bool> StopPowerAsync(bool forAppUpdate = false)
         {
             if (powerSession == null) return true;
             if (powerBusy || powerStartupBusy) return false;
@@ -1982,6 +1994,14 @@ namespace LegionGo2Installer
             {
                 lblPowerStatus.Text = "Monitoring stopped; could not restore: " + ex.Message;
                 lblPowerStatus.ForeColor = UI.Warn;
+                if (forAppUpdate)
+                {
+                    AppendLog("App update cancelled: could not safely stop power monitoring. " + ex.Message, UI.Warn);
+                    MessageBox.Show(this, "Update cancelled. Could not verify or restore the original power mode: " + ex.Message
+                        + "\n\nReview Power mode before retrying.", "Automatic Power Mode",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return false;
+                }
                 if (MessageBox.Show(this, "Could not verify or restore the original mode: " + ex.Message
                     + "\n\nStop monitoring without restoring? You can change the thermal mode in Legion Space manually.",
                     "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
@@ -2319,7 +2339,7 @@ namespace LegionGo2Installer
             string versions = "Installed: v" + installed + "\nAvailable: v" + latest;
             string instructions = update.CanDownload ? "Review the update in the Updates view."
                 : "Verified download not listed yet; see GitHub Releases.";
-            if (powerSession != null) instructions += " Stop power monitoring before updating.";
+            if (powerSession != null && update.CanDownload) instructions += " Power monitoring will be stopped safely after confirmation.";
             if (inPowerTray)
             {
                 ShowTrayNotification("Control Center update available",
@@ -2387,10 +2407,28 @@ namespace LegionGo2Installer
                 }
         }
 
+        internal static bool CanInvokeAppUpdate(bool operationBusy, bool startupBusy, bool modeBusy, bool tickInProgress, AppUpdate update)
+        {
+            return !operationBusy && !startupBusy && (!modeBusy || tickInProgress) && update != null && update.Available;
+        }
+
+        bool CanInvokeAppUpdate()
+        {
+            return CanInvokeAppUpdate(running || downloadingApp || checkingUpdates || displayFixBusy || PendingAppRestart != null,
+                powerStartupBusy, powerBusy, powerTickFinished != null, appUpdate);
+        }
+
+        void RefreshAppUpdateButton()
+        {
+            if (btnAppUpdate == null) return;
+            btnAppUpdate.Enabled = CanInvokeAppUpdate();
+            btnAppUpdate.BackColor = btnAppUpdate.Enabled ? UI.Accent : UI.CardBorder;
+            btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Update && Restart";
+        }
+
         async Task DownloadAppAsync()
         {
-            if (running || downloadingApp || checkingUpdates || displayFixBusy || powerSession != null || powerBusy ||
-                appUpdate == null || !appUpdate.Available) return;
+            if (!CanInvokeAppUpdate()) return;
             AppUpdate update = appUpdate;
             if (!update.CanDownload)
             {
@@ -2402,10 +2440,14 @@ namespace LegionGo2Installer
             string executable = Application.ExecutablePath;
             if (MessageBox.Show(this, "Update Legion Go Control Center to v" + update.Version.ToString(3)
                 + "?\n\nThis replaces the current executable in place and reopens the application. No driver or eGPU settings are changed."
+                + (powerSession != null ? "\n\nAutomatic Power Mode will stop safely before replacement, restoring the original mode where appropriate. You can enable monitoring again after the update." : "")
                 + "\n\nCurrent file: " + executable
                 + "\n\nThe release is unsigned. Windows security checks remain enabled.",
                 "Update and restart", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            // A modal confirmation can pump messages. Recheck state before
+            // claiming the update operation; no new thermal ticks begin while downloading.
+            if (!CanInvokeAppUpdate() || appUpdate != update) return;
 
             downloadingApp = true;
             UpdateUi();
@@ -2418,6 +2460,8 @@ namespace LegionGo2Installer
             bool ownsStage = false;
             try
             {
+                TaskCompletionSource<bool> currentTick = powerTickFinished;
+                if (currentTick != null) await currentTick.Task;
                 stage = AppUpdates.CreateStagingPath(executable);
                 await Task.Run(() => AppUpdates.Download(update, stage,
                     (done, total) => progress.Report("Downloading app: " + (100 * done / total) + "%")));
@@ -2425,6 +2469,19 @@ namespace LegionGo2Installer
                 lblAppUpdate.Text = "Verifying update with Windows security...";
                 // Use the Windows Attachment Manager on the UI thread, including any required prompt.
                 AppUpdates.CheckDownloadedAttachment(update, stage, Handle);
+                // Only stop the existing session after the download has passed
+                // Windows security checks. A failed download leaves it intact.
+                if (powerSession != null)
+                {
+                    lblAppUpdate.Text = "Stopping power monitoring safely...";
+                    if (!await StopPowerAsync(true))
+                    {
+                        lblAppUpdate.Text = "Update cancelled: review Power mode and retry.";
+                        lblAppUpdate.ForeColor = UI.Warn;
+                        return;
+                    }
+                    AppendLog("Power monitoring stopped for app update. Enable it again after restarting Control Center.", UI.Muted);
+                }
                 await Task.Run(() => AppUpdates.InstallInPlace(update, executable, stage));
                 installed = true;
                 PendingAppRestart = update;
@@ -2639,8 +2696,7 @@ namespace LegionGo2Installer
 
             btnDriverUpdate.Enabled = idle && !checkingUpdates && checkedDevice == cmbDevice.SelectedIndex &&
                 driverUpdate != null && driverUpdate.Releases != null && driverUpdate.Releases.Count > 0;
-            btnAppUpdate.Enabled = idle && powerSession == null && !powerBusy && !checkingUpdates && appUpdate != null && appUpdate.Available;
-            btnAppUpdate.Text = appUpdate != null && appUpdate.Available && !appUpdate.CanDownload ? "GitHub releases" : "Update && Restart";
+            RefreshAppUpdateButton();
             txtPath.ReadOnly = !(idle && NeedsInstaller());
             txtPath.ForeColor = (idle && NeedsInstaller()) ? UI.Fg : UI.Muted;
 
