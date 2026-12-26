@@ -41,12 +41,29 @@ jobs:
           if ($env:GITHUB_REF_NAME -ne $expected) {
             throw "Release tag $env:GITHUB_REF_NAME must match executable version $expected"
           }
+      - name: Compile Windows setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --version=6.4.0 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          if (!(Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+          $version = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path .\LegionGo2-Installer.exe)).FileVersion
+          $appVersion = $version -replace '\.0$', ''
+          & $iscc "/DAppVersion=$appVersion" .\LegionGoSetup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Windows setup compilation failed' }
+      - name: Smoke-test Windows setup and uninstall
+        shell: pwsh
+        run: .\Test-Setup.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: LegionGo2-Installer
           path: |
             LegionGo2-Installer.exe
             LICENSE
+            dist/LegionGo-Control-Center-Setup.exe
       - name: Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -54,3 +71,4 @@ jobs:
           files: |
             LegionGo2-Installer.exe
             LICENSE
+            dist/LegionGo-Control-Center-Setup.exe
