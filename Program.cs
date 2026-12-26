@@ -20,14 +20,21 @@ namespace LegionGo2Installer
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             bool created;
             AppUpdate restart = null;
             string restartPath = null;
             using (Mutex m = new Mutex(true, "LegionGo2DriverInstaller.GUI", out created))
             {
-                if (!created) return;
+                if (!created)
+                {
+                    // A sign-in trigger should not interrupt an already running instance.
+                    if (!(args.Length == 1 && args[0] == PowerStartupManager.Argument))
+                        MessageBox.Show("Control Center is already running. If the window is hidden, open it from the Windows system tray.",
+                            "Legion Go Control Center", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 try
                 {
                     Application.EnableVisualStyles();
@@ -46,7 +53,7 @@ namespace LegionGo2Installer
                         return;
                     }
 
-                    using (var form = new MainForm())
+                    using (var form = new MainForm(args.Length == 1 && args[0] == PowerStartupManager.Argument))
                     {
                         Application.Run(form);
                         restart = form.PendingAppRestart;
@@ -497,6 +504,15 @@ namespace LegionGo2Installer
         GamePowerSession powerSession;
         Timer powerTimer;
         bool powerBusy;
+        CheckBox chkPowerStartup;
+        PowerStartupManager.State powerStartup;
+        bool powerStartupBusy, updatingStartupCheckbox;
+        readonly bool startPowerAtSignIn;
+        NotifyIcon powerTray;
+        ContextMenuStrip powerTrayMenu;
+        ToolStripMenuItem trayPowerStatus, trayStop, trayExit;
+        bool inPowerTray, trayHintShown, trayExitRequested;
+        FormWindowState powerWindowState = FormWindowState.Maximized;
 
 
         Usb4BootFixManager.State usb4State;
@@ -535,8 +551,9 @@ namespace LegionGo2Installer
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             @"LegionGo2-ForceBind\last-run.log");
 
-        public MainForm()
+        public MainForm(bool startup = false)
         {
+            startPowerAtSignIn = startup;
             AutoScaleMode = AutoScaleMode.None;
             Text = "Legion Go Control Center  v" + AppUpdates.CurrentVersion.ToString(3);
             Font = new Font("Segoe UI", 9.5f);
@@ -558,6 +575,7 @@ namespace LegionGo2Installer
             AppendLog("Ready. Pick the official AMD Adrenalin installer and press Install.", UI.Muted);
             if (AppendLogDeferred.Length > 0) AppendLog(AppendLogDeferred, UI.Muted);
             AppendLog("Everything the installer does is shown here. Full log: " + LogPath, UI.Muted);
+            if (startPowerAtSignIn) WindowState = FormWindowState.Minimized;
         }
 
         // ------------------------------------------------------------ UI construction
@@ -770,10 +788,12 @@ namespace LegionGo2Installer
             lstPowerGames = new ListBox { BackColor = UI.Console, ForeColor = UI.Fg,
                 HorizontalScrollbar = true, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle,
                 AccessibleName = "Additional game executables" };
-            dashboard.Put(games, lstPowerGames, 24, 90, 1088, 94, 20, false);
-            btnPowerAdd = dashboard.Button(games, "Add game .exe (optional)", 24, 192, 538, 52, 22, false);
-            btnPowerRemove = dashboard.Button(games, "Remove selected", 574, 192, 538, 52, 22, false);
-            lblPowerNote = dashboard.Label(games, "Manual list is optional. Keep this app minimized or open; desktop mode returns after 12 seconds.", 24, 250, 1088, 35, 19, UI.Muted, false);
+            dashboard.Put(games, lstPowerGames, 24, 87, 1088, 66, 20, false);
+            btnPowerAdd = dashboard.Button(games, "Add game .exe (optional)", 24, 161, 538, 47, 22, false);
+            btnPowerRemove = dashboard.Button(games, "Remove selected", 574, 161, 538, 47, 22, false);
+            chkPowerStartup = new CheckBox { Text = "Start monitoring with Windows", ForeColor = UI.Fg, AutoSize = false, Enabled = false };
+            dashboard.Put(games, chkPowerStartup, 24, 214, 1088, 33, 22, true);
+            lblPowerNote = dashboard.Label(games, "Close or minimize to the tray; use Exit & restore from the tray to quit.", 24, 251, 1088, 35, 19, UI.Muted, false);
             try { powerSettings = GamePowerSettings.Load(); }
             catch { powerSettings = new GamePowerSettings(); }
             cmbPowerIdle.SelectedItem = powerSettings.Idle;
@@ -1229,7 +1249,7 @@ namespace LegionGo2Installer
         void UpdatePowerControls()
         {
             if (btnPowerEnable == null) return;
-            bool available = !powerBusy && !running && !downloadingApp && !displayFixBusy;
+            bool available = !powerBusy && !powerStartupBusy && !running && !downloadingApp && !displayFixBusy;
             bool config = available && powerSession == null;
             btnPowerEnable.Enabled = config && (chkSteamGames.Checked || lstPowerGames.Items.Count != 0);
             btnPowerStop.Enabled = available && powerSession != null;
@@ -1238,6 +1258,8 @@ namespace LegionGo2Installer
             btnPowerRemove.Enabled = config && lstPowerGames.SelectedIndex >= 0;
             btnPowerEnable.BackColor = btnPowerEnable.Enabled ? UI.Accent : UI.CardBorder;
             btnPowerStop.BackColor = btnPowerStop.Enabled ? UI.Btn2 : UI.CardBorder;
+            RefreshPowerTray();
+            RefreshPowerStartupControl();
         }
 
         void SavePowerSettings()
@@ -1280,6 +1302,164 @@ namespace LegionGo2Installer
             UpdatePowerControls();
         }
 
+        void RefreshPowerTray()
+        {
+            if (powerTray == null) return;
+            bool configured = powerSession != null;
+            bool busy = powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy;
+            string state = !configured ? "Stopped" : powerSession.Paused || (!powerBusy && !powerTimer.Enabled)
+                ? "Paused / stopped" : powerSession.LastObserved.ToString();
+            trayPowerStatus.Text = "Power mode: " + state;
+            powerTray.Text = "Legion Go Control Center | " + state;
+            trayStop.Enabled = configured && !busy;
+            trayExit.Enabled = !busy;
+            if (!configured && !inPowerTray) powerTray.Visible = false;
+        }
+
+        bool EnsurePowerTray()
+        {
+            try
+            {
+                if (powerTray == null)
+                {
+                    powerTrayMenu = new ContextMenuStrip();
+                    trayPowerStatus = new ToolStripMenuItem("Power mode") { Enabled = false };
+                    var open = new ToolStripMenuItem("Open Control Center");
+                    trayStop = new ToolStripMenuItem("Stop && restore");
+                    trayExit = new ToolStripMenuItem("Exit && restore");
+                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayStop, trayExit });
+                    open.Click += delegate { RestoreFromPowerTray(); };
+                    trayStop.Click += async delegate { RestoreFromPowerTray(); await StopPowerAsync(); };
+                    trayExit.Click += delegate { RestoreFromPowerTray(); trayExitRequested = true; Close(); };
+                    powerTray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, ContextMenuStrip = powerTrayMenu };
+                    powerTray.DoubleClick += delegate { RestoreFromPowerTray(); };
+                    powerTray.BalloonTipClicked += delegate { RestoreFromPowerTray(); };
+                }
+                RefreshPowerTray();
+                powerTray.Visible = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Could not open the system tray: " + ex.Message, UI.Warn);
+                return false;
+            }
+        }
+
+        internal static bool ShouldKeepPowerInTray(CloseReason reason, bool configured, bool exitRequested, bool otherBusy)
+        {
+            return reason == CloseReason.UserClosing && configured && !exitRequested && !otherBusy;
+        }
+
+        bool HideToPowerTray()
+        {
+            if (powerSession == null || !EnsurePowerTray()) return false;
+            if (WindowState != FormWindowState.Minimized) powerWindowState = WindowState;
+            inPowerTray = true;
+            Hide();
+            if (!trayHintShown)
+            {
+                trayHintShown = true;
+                ShowTrayNotification("Control Center is running in the system tray",
+                    "Open Control Center or choose Exit & restore from the tray icon.", ToolTipIcon.Info);
+            }
+            return true;
+        }
+
+        void ShowTrayNotification(string title, string message, ToolTipIcon icon)
+        {
+            try { if (powerTray != null && powerTray.Visible) powerTray.ShowBalloonTip(4000, title, message, icon); }
+            catch { } // Notifications can be disabled or unavailable.
+        }
+
+        void RestoreFromPowerTray()
+        {
+            inPowerTray = false;
+            if (!Visible) Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = powerWindowState;
+            Activate();
+            BringToFront();
+        }
+
+        void DisposePowerTray()
+        {
+            if (powerTray != null)
+            {
+                powerTray.Visible = false;
+                powerTray.Dispose();
+                powerTray = null;
+            }
+            if (powerTrayMenu != null)
+            {
+                powerTrayMenu.Dispose();
+                powerTrayMenu = null;
+            }
+        }
+
+        void RefreshPowerStartupControl()
+        {
+            if (chkPowerStartup == null) return;
+            updatingStartupCheckbox = true;
+            try
+            {
+                chkPowerStartup.Checked = powerStartup != null && powerStartup.Enabled;
+                chkPowerStartup.Enabled = powerStartup != null && !powerStartupBusy && !powerBusy &&
+                    !running && !downloadingApp && !displayFixBusy &&
+                    (powerStartup.Present || (powerSession != null && !powerSession.Paused));
+                if (detailTips != null)
+                    detailTips.SetToolTip(chkPowerStartup, powerStartup == null ? "Windows startup status could not be verified." :
+                        powerStartup.Present ? "Startup executable: " + powerStartup.Path :
+                        "Enable automatic switching first. Windows startup requires a protected Program Files installation.");
+            }
+            finally { updatingStartupCheckbox = false; }
+        }
+
+        async Task ReadPowerStartupAsync()
+        {
+            powerStartupBusy = true;
+            UpdatePowerControls();
+            try { powerStartup = await Task.Run(() => PowerStartupManager.ReadState()); }
+            catch (Exception ex)
+            {
+                powerStartup = null;
+                AppendLog("Could not verify Automatic Power Mode startup task: " + ex.Message, UI.Warn);
+            }
+            finally { powerStartupBusy = false; UpdatePowerControls(); }
+        }
+
+        async Task ChangePowerStartupAsync(bool requested)
+        {
+            if (updatingStartupCheckbox || powerStartupBusy || powerStartup == null) return;
+            if (requested == powerStartup.Enabled) return;
+            string prompt = requested
+                ? "Start automatic power switching at every sign-in to this Windows account?\n\n"
+                    + "Task Scheduler will run this app with its required administrator privileges, initially minimized to the visible system tray. "
+                    + "Only a protected Program Files installation is allowed. No password is stored. Turn this option off to remove the sign-in task."
+                : "Remove the Automatic Power Mode sign-in task? This does not stop monitoring in the current session.";
+            if (MessageBox.Show(this, prompt, "Start with Windows", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                RefreshPowerStartupControl(); return;
+            }
+            powerStartupBusy = true;
+            UpdatePowerControls();
+            try
+            {
+                string path = Application.ExecutablePath;
+                powerStartup = await Task.Run(() => PowerStartupManager.SetEnabled(path, requested));
+                AppendLog(requested ? "Automatic Power Mode will start at Windows sign-in." :
+                    "Automatic Power Mode startup task removed.", UI.Good);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppendLog("Windows startup change failed: " + ex.Message, UI.Warn);
+                try { powerStartup = await Task.Run(() => PowerStartupManager.ReadState()); }
+                catch { powerStartup = null; }
+            }
+            finally { powerStartupBusy = false; UpdatePowerControls(); }
+        }
+
         void ShowPowerSession()
         {
             if (powerSession == null) return;
@@ -1289,20 +1469,24 @@ namespace LegionGo2Installer
                 lblPowerStatus.ForeColor = UI.Warn;
                 powerTimer.Stop();
                 AppendLog("Automatic Power Mode paused: " + powerSession.PauseReason, UI.Warn);
+                RefreshPowerTray();
+                if (inPowerTray && powerTray != null)
+                    ShowTrayNotification("Automatic Power Mode paused", "Open the tray icon to review the reason.", ToolTipIcon.Warning);
                 return;
             }
             lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " +
                 (powerSession.Game == null ? "No game | " + powerSession.DetectionInfo : "Game: " + powerSession.Game);
             lblPowerStatus.ForeColor = UI.Good;
+            RefreshPowerTray();
         }
 
-        async Task StartPowerAsync()
+        async Task StartPowerAsync(bool startup = false)
         {
-            if (powerSession != null || powerBusy || running || downloadingApp || displayFixBusy ||
+            if (powerSession != null || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy ||
                 !btnPowerEnable.Enabled) return;
-            if (MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
+            if (!startup && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
                 + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every 3 seconds, returns to your selected desktop mode after 12 seconds without a game, "
-                + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Keep the app open or minimized. "
+                + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit. "
                 + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -1320,20 +1504,29 @@ namespace LegionGo2Installer
                     return session;
                 });
                 ShowPowerSession();
-                if (!powerSession.Paused) powerTimer.Start();
+                if (!powerSession.Paused)
+                {
+                    powerTimer.Start();
+                    EnsurePowerTray();
+                }
+                if (startup)
+                {
+                    if (powerSession.Paused || !HideToPowerTray()) RestoreFromPowerTray();
+                }
             }
             catch (Exception ex)
             {
                 lblPowerStatus.Text = "Unavailable: " + ex.Message;
                 lblPowerStatus.ForeColor = UI.Warn;
                 AppendLog(lblPowerStatus.Text, UI.Warn);
+                if (startup) RestoreFromPowerTray();
             }
             finally { powerBusy = false; UpdateUi(); }
         }
 
         async Task TickPowerAsync()
         {
-            if (powerSession == null || powerSession.Paused || powerBusy || running || downloadingApp || displayFixBusy) return;
+            if (powerSession == null || powerSession.Paused || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy) return;
             powerBusy = true;
             UpdatePowerControls();
             try
@@ -1350,7 +1543,7 @@ namespace LegionGo2Installer
         async Task<bool> StopPowerAsync()
         {
             if (powerSession == null) return true;
-            if (powerBusy) return false;
+            if (powerBusy || powerStartupBusy) return false;
             powerBusy = true;
             powerTimer.Stop();
             UpdatePowerControls();
@@ -1439,6 +1632,13 @@ namespace LegionGo2Installer
             cmbPowerIdle.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             cmbPowerGaming.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             chkSteamGames.CheckedChanged += delegate { SavePowerSettingsFromUi(); };
+            chkPowerStartup.CheckedChanged += async delegate { await ChangePowerStartupAsync(chkPowerStartup.Checked); };
+            Resize += delegate
+            {
+                if (WindowState != FormWindowState.Minimized) powerWindowState = WindowState;
+                else if (!inPowerTray && powerSession != null && !running && !downloadingApp && !displayFixBusy && !powerStartupBusy && !trayExitRequested)
+                    HideToPowerTray();
+            };
             powerTimer = new Timer { Interval = 3000 };
             powerTimer.Tick += async delegate { await TickPowerAsync(); };
             btnDonate.Click += delegate
@@ -1493,6 +1693,27 @@ namespace LegionGo2Installer
             Shown += async delegate
             {
                 FitWindowToScreen();
+                await ReadPowerStartupAsync();
+                if (IsDisposed) return;
+                if (startPowerAtSignIn)
+                {
+                    try
+                    {
+                        string executable = Application.ExecutablePath;
+                        bool allowed = await Task.Run(() => PowerStartupManager.CanStartMonitoring(executable, powerStartup));
+                        if (allowed)
+                        {
+                            await StartPowerAsync(true);
+                            if (powerSession == null) RestoreFromPowerTray();
+                        }
+                        else RestoreFromPowerTray();
+                    }
+                    catch (Exception ex)
+                    {
+                        RestoreFromPowerTray();
+                        AppendLog("Automatic Power Mode startup not started: " + ex.Message, UI.Warn);
+                    }
+                }
                 // Only remove a known previous application after the new UI starts.
                 string backupWarning = await Task.Run(() => AppUpdates.CleanupPrevious(Application.ExecutablePath));
                 if (!string.IsNullOrEmpty(backupWarning) && !IsDisposed) AppendLog(backupWarning, UI.Warn);
@@ -1515,14 +1736,27 @@ namespace LegionGo2Installer
                     powerTimer.Stop();
                     return;
                 }
-                if (powerBusy)
+                if (ShouldKeepPowerInTray(e.CloseReason, powerSession != null, trayExitRequested,
+                    running || downloadingApp || displayFixBusy || powerStartupBusy))
                 {
+                    e.Cancel = true;
+                    if (HideToPowerTray()) return;
+                    // If the tray cannot be created, stay visible instead of disappearing.
+                    RestoreFromPowerTray();
+                    MessageBox.Show(this, "The system tray is unavailable. Use Stop & restore to stop monitoring first.",
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (powerBusy || powerStartupBusy)
+                {
+                    trayExitRequested = false;
                     e.Cancel = true;
                     MessageBox.Show(this, "Please wait for the thermal-mode check to finish.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 if (running || downloadingApp || displayFixBusy)
                 {
+                    trayExitRequested = false;
                     e.Cancel = true;
                     MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU or USB4 operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -1532,9 +1766,10 @@ namespace LegionGo2Installer
                 {
                     e.Cancel = true;
                     if (await StopPowerAsync()) Close();
+                    else trayExitRequested = false;
                 }
             };
-            FormClosed += delegate { if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
+            FormClosed += delegate { DisposePowerTray(); if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
         }
 
         protected override void OnLoad(EventArgs e)
@@ -1599,7 +1834,7 @@ namespace LegionGo2Installer
         void NotifyDriverUpdate(int device, int generation, bool startup)
         {
             // Give startup feedback only for a confirmed driver comparison.
-            if (!CanShowDriverResult(device, generation) || !Visible || !Enabled ||
+            if (!CanShowDriverResult(device, generation) || (!Visible && !inPowerTray) || !Enabled ||
                 downloadingApp || displayFixBusy || checkedDevice != device ||
                 driverUpdate == null || driverUpdate.Releases == null ||
                 driverUpdate.Releases.Count == 0) return;
@@ -1609,6 +1844,14 @@ namespace LegionGo2Installer
             string latest = Convert.ToString(driverUpdate.Releases[0].Version);
             if (string.IsNullOrWhiteSpace(latest) || driverUpdate.Installed == null) return;
             string installed = driverUpdate.MatchedRelease == null ? driverUpdate.Installed.Description : Convert.ToString(driverUpdate.MatchedRelease);
+            if (inPowerTray)
+            {
+                if (currentAtStartup)
+                    ShowTrayNotification("AMD driver up to date", "Installed: " + installed + " | Latest: " + latest, ToolTipIcon.Info);
+                else if (driverUpdate.Available && notifiedDriverReleases.Add(latest))
+                    ShowTrayNotification("AMD driver update available", "Installed: " + installed + " | Latest: " + latest + ". Open Control Center to review.", ToolTipIcon.Info);
+                return;
+            }
             if (currentAtStartup)
             {
                 MessageBox.Show(this, "Your AMD graphics driver is up to date!\n\nInstalled: " + installed

@@ -7,6 +7,8 @@ using System.CodeDom.Compiler;
 using Microsoft.CSharp;
 using System.Security.Cryptography;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Windows.Forms;
 
 namespace LegionGo2Installer
 {
@@ -71,8 +73,9 @@ namespace LegionGo2Installer
                     new Rectangle(24, 188, 538, 54), new Rectangle(574, 188, 538, 54) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 256), scale), scale);
                 AssertSeparated(new[] { new Rectangle(24, 9, 1088, 35), new Rectangle(24, 47, 1088, 38),
-                    new Rectangle(24, 90, 1088, 94), new Rectangle(24, 192, 538, 52),
-                    new Rectangle(574, 192, 538, 52), new Rectangle(24, 250, 1088, 35) },
+                    new Rectangle(24, 87, 1088, 66), new Rectangle(24, 161, 538, 47),
+                    new Rectangle(574, 161, 538, 47), new Rectangle(24, 214, 1088, 33),
+                    new Rectangle(24, 251, 1088, 35) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 292), scale), scale);
                 Rectangle action = SurfaceGeometry.Rect(new Rectangle(1030, 14, 336, 64), scale);
                 Assert(action.Width > 100 && action.Height > 20, "Primary button must remain accessible.");
@@ -375,12 +378,45 @@ namespace LegionGo2Installer
             Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/dwell, cooldown, transitions, external override and restore tests passed (in-memory).");
         }
 
+        static void TestPowerStartupAndTray()
+        {
+            const string root = @"C:\Program Files";
+            const string path = @"C:\Program Files\Legion Go Control Center\LegionGo2-Installer.exe";
+            const string sid = "S-1-5-21-1-2-3-1001";
+            Assert(PowerStartupManager.IsProgramFilesPath(path, root), "Protected install path accepted.");
+            Assert(!PowerStartupManager.IsProgramFilesPath(@"C:\Users\Omar\Downloads\LegionGo2-Installer.exe", root), "Download path rejected.");
+            Assert(!PowerStartupManager.IsProgramFilesPath(@"C:\Program Files-other\Game\a.exe", root), "Similar path rejected.");
+            Assert(!PowerStartupManager.IsProgramFilesPath(@"C:\Program Files\..\Users\a.exe", root), "Traversal rejected.");
+            Assert(!PowerStartupManager.IsProgramFilesPath(@"C:\Program Files\LegionGo2-Installer.exe", root), "Require app subfolder.");
+            Assert(PowerStartupManager.TrustedOwner("S-1-5-32-544") && PowerStartupManager.TrustedOwner("S-1-5-18"), "Admins and SYSTEM trusted.");
+            Assert(!PowerStartupManager.TrustedOwner(sid), "Unprivileged owner rejected.");
+            Assert(PowerStartupManager.CanModify(FileSystemRights.Write) && PowerStartupManager.CanModify(FileSystemRights.DeleteSubdirectoriesAndFiles), "Detect write and directory delete rights.");
+            Assert(!PowerStartupManager.CanModify(FileSystemRights.ReadAndExecute), "Read-only access allowed.");
+            string xml = PowerStartupManager.TaskXml(path, sid);
+            Assert(PowerStartupManager.VerifiedTaskPath(xml, sid, root) == path, "Task definition round-trip.");
+            AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("--power-monitor", "--unexpected"), sid, root), "Unexpected arguments rejected.");
+            AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("HighestAvailable", "LeastPrivilege"), sid, root), "Unexpected run level rejected.");
+            AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("LegionGo2-Installer.exe", "LegionGo2-Installer.cmd"), sid, root), "Unexpected executable rejected.");
+            AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace(@"C:\Program Files\Legion Go Control Center", @"C:\Users\Public"), sid, root), "Unprotected task path rejected.");
+            AssertThrows(() => PowerStartupManager.VerifiedTaskPath(xml.Replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>"), sid, root), "Disabled logon trigger rejected.");
+            Assert(MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, true, false, false), "Window close hides during monitoring.");
+            Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, false, false, false), "No monitor means normal close.");
+            Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, true, true, false), "Explicit quit must restore and exit.");
+            Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, true, false, true), "Do not hide another elevated operation.");
+            Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.WindowsShutDown, true, false, false), "Shutdown must not be intercepted for tray.");
+            Console.WriteLine("Power startup: protected location, ACL policies, sign-in task definition and close-to-tray routing tests passed (in-memory).");
+            // Read-only smoke test of Windows' Task Scheduler connection; no actual logon task is created in CI.
+            var result = PowerStartupManager.ReadState();
+            Console.WriteLine("Task Scheduler COM query succeeded; sign-in task present: " + result.Present);
+        }
+
         static void Main()
         {
             TestLayout();
             TestUsb4BootFix();
             TestNvidiaCode43();
             TestAutomaticPowerMode();
+            TestPowerStartupAndTray();
             TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +

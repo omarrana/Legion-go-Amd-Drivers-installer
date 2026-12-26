@@ -10,6 +10,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Security;
+using System.Security.AccessControl;
+using System.Xml;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
@@ -1322,6 +1324,241 @@ namespace LegionGo2Installer
             catch { }
             latch.Observe(0, 0);
             return null;
+        }
+    }
+
+    // Opt-in sign-in task for the elevated Control Center. Never schedule an
+    // executable in a user-writable download/temporary directory at high privilege.
+    internal static class PowerStartupManager
+    {
+        internal const string Argument = "--power-monitor";
+        private const string Description = "Legion Go Control Center: user-enabled Automatic Power Mode at sign-in";
+        private const string TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        private static string CurrentSid { get { return WindowsIdentity.GetCurrent().User.Value; } }
+        private static string TaskName { get { return "LegionGoControlCenter-PowerMode-" + CurrentSid; } }
+        private static string ProgramFiles { get { return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles); } }
+
+        internal sealed class State
+        {
+            internal bool Present, Enabled;
+            internal string Path;
+        }
+
+        internal static bool IsProgramFilesPath(string path, string programFiles)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(programFiles) ||
+                    !System.IO.Path.IsPathRooted(path) || !string.Equals(System.IO.Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase)) return false;
+                string canonical = System.IO.Path.GetFullPath(path);
+                string root = System.IO.Path.GetFullPath(programFiles).TrimEnd('\\', '/');
+                return GameProcessDetector.IsInside(canonical, root, true);
+            }
+            catch { return false; }
+        }
+
+        internal static bool TrustedOwner(string sid)
+        {
+            return sid == "S-1-5-18" || sid == "S-1-5-32-544" ||
+                sid == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+        }
+
+        internal static bool CanModify(FileSystemRights rights)
+        {
+            const FileSystemRights modify = FileSystemRights.Write | FileSystemRights.Delete |
+                FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+            return (rights & modify) != 0 || ((int)rights & 0x50000000) != 0;
+        }
+
+        private static void CheckAcl(string path, bool directory, bool ancestorOnly)
+        {
+            FileSystemSecurity acl = directory
+                ? (FileSystemSecurity)Directory.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access)
+                : File.GetAccessControl(path, AccessControlSections.Owner | AccessControlSections.Access);
+            string owner = acl.GetOwner(typeof(SecurityIdentifier)).Value;
+            if (!TrustedOwner(owner)) throw new InvalidOperationException("Startup requires an administrator- or SYSTEM-owned installation: " + path);
+            // Reject permissive or unfamiliar write grants instead of trying to
+            // infer membership in arbitrary local/domain groups.
+            foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+                if (rule.AccessControlType == AccessControlType.Allow &&
+                    (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0 &&
+                    (ancestorOnly ? (rule.FileSystemRights & (FileSystemRights.DeleteSubdirectoriesAndFiles |
+                        FileSystemRights.Delete | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0 ||
+                        ((int)rule.FileSystemRights & 0x50000000) != 0 : CanModify(rule.FileSystemRights)) &&
+                    !TrustedOwner(rule.IdentityReference.Value))
+                    throw new InvalidOperationException("Startup is not allowed from a location writable by non-administrators: " + path);
+        }
+
+        private static void ValidateProtectedExecutable(string path)
+        {
+            if (!IsProgramFilesPath(path, ProgramFiles) || !File.Exists(path))
+                throw new InvalidOperationException("To use Windows startup, close the app and copy the executable to a protected subfolder, for example:\n" +
+                    System.IO.Path.Combine(ProgramFiles, @"Legion Go Control Center\LegionGo2-Installer.exe") +
+                    "\nThen launch it from there. Downloads, Desktop and USB folders are not suitable for an elevated sign-in task.");
+            path = System.IO.Path.GetFullPath(path);
+            if (new DriveInfo(System.IO.Path.GetPathRoot(path)).DriveType != DriveType.Fixed)
+                throw new InvalidOperationException("Startup requires a fixed local drive.");
+            string root = System.IO.Path.GetFullPath(ProgramFiles).TrimEnd('\\', '/');
+            bool checkPermissions = true;
+            for (string part = path; !string.IsNullOrEmpty(part); part = System.IO.Path.GetDirectoryName(part))
+            {
+                if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Startup cannot use a symbolic link or junction: " + part);
+                CheckAcl(part, !string.Equals(part, path, StringComparison.OrdinalIgnoreCase), !checkPermissions);
+                if (string.Equals(part.TrimEnd('\\', '/'), root, StringComparison.OrdinalIgnoreCase)) checkPermissions = false;
+                if (string.Equals(part, System.IO.Path.GetPathRoot(part), StringComparison.OrdinalIgnoreCase)) break;
+            }
+        }
+
+        internal static string TaskXml(string path, string sid)
+        {
+            string p = SecurityElement.Escape(path), user = SecurityElement.Escape(sid);
+            return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>" +
+                "<Task version=\"1.2\" xmlns=\"" + TaskNamespace + "\">" +
+                "<RegistrationInfo><Description>" + Description + "</Description></RegistrationInfo>" +
+                "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + user + "</UserId></LogonTrigger></Triggers>" +
+                "<Principals><Principal id=\"InteractiveUser\"><UserId>" + user + "</UserId><LogonType>InteractiveToken</LogonType>" +
+                "<RunLevel>HighestAvailable</RunLevel></Principal></Principals>" +
+                "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
+                "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate>" +
+                "<Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>" +
+                "<Actions Context=\"InteractiveUser\"><Exec><Command>" + p + "</Command><Arguments>" + Argument +
+                "</Arguments><WorkingDirectory>" + SecurityElement.Escape(System.IO.Path.GetDirectoryName(path)) +
+                "</WorkingDirectory></Exec></Actions></Task>";
+        }
+
+        private static bool SameUser(string value, string sid)
+        {
+            if (string.Equals(value, sid, StringComparison.OrdinalIgnoreCase)) return true;
+            try { return ((SecurityIdentifier)new NTAccount(value).Translate(typeof(SecurityIdentifier))).Value == sid; }
+            catch { return false; }
+        }
+
+        // Refuse to overwrite or delete a task with unexpected actions or ownership.
+        internal static string VerifiedTaskPath(string xml, string sid, string programFiles)
+        {
+            var doc = new XmlDocument { XmlResolver = null };
+            using (var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+                doc.Load(reader);
+            var ns = new XmlNamespaceManager(doc.NameTable);
+            ns.AddNamespace("t", TaskNamespace);
+            Func<string, string> val = delegate(string xpath) {
+                XmlNode n = doc.SelectSingleNode(xpath, ns); return n == null ? "" : n.InnerText;
+            };
+            string path = val("/t:Task/t:Actions/t:Exec/t:Command");
+            if (val("/t:Task/t:RegistrationInfo/t:Description") != Description ||
+                doc.SelectNodes("/t:Task/t:Actions/*", ns).Count != 1 ||
+                doc.SelectNodes("/t:Task/t:Triggers/*", ns).Count != 1 ||
+                doc.SelectNodes("/t:Task/t:Principals/*", ns).Count != 1 ||
+                !SameUser(val("/t:Task/t:Principals/t:Principal/t:UserId"), sid) ||
+                !SameUser(val("/t:Task/t:Triggers/t:LogonTrigger/t:UserId"), sid) ||
+                val("/t:Task/t:Principals/t:Principal/t:LogonType") != "InteractiveToken" ||
+                val("/t:Task/t:Triggers/t:LogonTrigger/t:Enabled") == "false" ||
+                val("/t:Task/t:Principals/t:Principal/t:RunLevel") != "HighestAvailable" ||
+                val("/t:Task/t:Actions/t:Exec/t:Arguments") != Argument ||
+                !IsProgramFilesPath(path, programFiles) ||
+                !string.Equals(val("/t:Task/t:Actions/t:Exec/t:WorkingDirectory"), System.IO.Path.GetDirectoryName(path), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("An unexpected startup task already exists. Review it in Windows Task Scheduler before making changes.");
+            return System.IO.Path.GetFullPath(path);
+        }
+
+        // Task Scheduler's COM interface avoids a temporary task XML file,
+        // external scripts and command-line quoting ambiguities.
+        private static object Invoke(object target, string name, BindingFlags flags, params object[] arguments)
+        {
+            return target.GetType().InvokeMember(name, flags, null, target, arguments);
+        }
+        private static object Call(object target, string name, params object[] arguments)
+        { return Invoke(target, name, BindingFlags.InvokeMethod | BindingFlags.OptionalParamBinding, arguments); }
+        private static object Get(object target, string name)
+        { return Invoke(target, name, BindingFlags.GetProperty); }
+        private static void Release(object obj)
+        { if (obj != null && Marshal.IsComObject(obj)) Marshal.FinalReleaseComObject(obj); }
+
+        private static T InTaskFolder<T>(Func<object, T> action)
+        {
+            object service = null, folder = null;
+            try
+            {
+                service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+                Call(service, "Connect", Type.Missing, Type.Missing, Type.Missing, Type.Missing);
+                folder = Call(service, "GetFolder", @"\");
+                return action(folder);
+            }
+            finally { Release(folder); Release(service); }
+        }
+
+        private static object FindTask(object folder)
+        {
+            try { return Call(folder, "GetTask", TaskName); }
+            catch (Exception ex)
+            {
+                Exception cause = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                var com = cause as COMException;
+                if (com != null && (uint)com.ErrorCode == 0x80070002) return null;
+                if (cause is FileNotFoundException) return null;
+                throw;
+            }
+        }
+
+        private static State Read(object folder)
+        {
+            object task = FindTask(folder);
+            if (task == null) return new State();
+            try
+            {
+                return new State
+                {
+                    Present = true,
+                    Enabled = Convert.ToBoolean(Get(task, "Enabled")),
+                    Path = VerifiedTaskPath((string)Get(task, "Xml"), CurrentSid, ProgramFiles)
+                };
+            }
+            finally { Release(task); }
+        }
+
+        internal static State ReadState() { return InTaskFolder<State>(Read); }
+
+        internal static bool IsConfiguredFor(string path, State state)
+        {
+            return state != null && state.Present && state.Enabled &&
+                string.Equals(System.IO.Path.GetFullPath(path), state.Path, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool CanStartMonitoring(string path, State state)
+        {
+            if (!IsConfiguredFor(path, state)) return false;
+            ValidateProtectedExecutable(path);
+            return true;
+        }
+
+        internal static State SetEnabled(string path, bool enable)
+        {
+            if (enable) ValidateProtectedExecutable(path);
+            return InTaskFolder(delegate(object folder)
+            {
+                State before = Read(folder);
+                if (!enable)
+                {
+                    if (before.Present) Call(folder, "DeleteTask", TaskName, 0);
+                    State after = Read(folder);
+                    if (after.Present) throw new InvalidOperationException("The startup task could not be removed.");
+                    return after;
+                }
+                if (before.Present && !string.Equals(before.Path, System.IO.Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Disable the existing startup configuration before selecting a different executable location.");
+                object task = null;
+                try
+                {
+                    // TASK_CREATE (2), only replace our verified task if it already exists.
+                    task = Call(folder, "RegisterTask", TaskName, TaskXml(path, CurrentSid),
+                        (before.Present ? 6 : 2) | 16, CurrentSid, null, 3, "O:BAG:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)"); // interactive token; no stored credentials or non-admin write access
+                }
+                finally { Release(task); }
+                State result = Read(folder);
+                if (!IsConfiguredFor(path, result)) throw new InvalidOperationException("The new startup task did not verify.");
+                return result;
+            });
         }
     }
 
