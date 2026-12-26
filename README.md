@@ -13,6 +13,11 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.7 (in development)
+
+- **USB4 Windows boot fix (experimental):** a separate opt-in control in the eGPU view for handhelds using an external USB4 Windows SSD. Saves original driver startup settings before applying the community workaround, provides a restore action, and asks before restarting Windows.
+- Existing AMD driver updates, in-place application updates and the eGPU display helper are unchanged.
+
 ## What's new in v1.0.6
 
 - **Buy me a coffee:** the optional PayPal support button is now visible on every page in the main sidebar.
@@ -84,6 +89,21 @@ The installer embeds a separate lightweight C# helper. It uses a 1x1-pixel, 99% 
 **Security notice:** Earlier v1.0.5 test builds received a Microsoft Defender behavior alert. The cause has not been independently confirmed. The installer is unsigned and uses administrator privileges for driver management; the optional helper uses a sign-in task and changes Windows display composition settings. If security software detects or quarantines the installer or helper, leave the file quarantined and report the exact detection, filename and release version via GitHub Issues. Do not disable antivirus protection, add exclusions or restore a flagged file without verification.
 
 This is a workaround, not a permanent Windows/AMD driver fix. Use safe shutdown procedures when connecting or disconnecting OCuLink.
+
+## USB4 Windows boot fix (experimental)
+
+In **eGPU fix**, the **USB4 Windows boot fix** card is separate from the AMD fullscreen/display workaround. It is intended for a Windows 11 installation that will be moved from an internal NVMe slot to an external USB4 SSD enclosure. It changes only the currently running Windows installation; it cannot prepare an offline Windows volume. This workaround is not an official Microsoft USB4 boot feature or a guarantee of compatibility.
+
+**Important:** Changes to boot-critical drivers may prevent Windows from starting. Back up your data and have Windows recovery media and your BitLocker recovery key (if enabled) available. Run this from the target Windows installation before moving the SSD to USB4.
+
+1. Open **eGPU fix** and choose **Enable USB4 boot fix**. Review the warning, then save the registry recovery file on a separate accessible drive. The tool also retains the original values in a machine-wide backup.
+2. The tool sets the existing `Start` DWORD values for `UASPStor`, `Usb4DeviceRouter`, `Usb4HostRouter`, `USBHUB3`, `USBXHCI` and `WpdUpFltr` to `0` (Boot). It uses the running Windows control set only when it matches the next default control set. Missing or explicitly disabled drivers and unexpected registry data block enable. No services are created, and no StartOverride, driver binary, bootloader or security settings are changed.
+3. Restart when ready. The status shows the registry configuration, not whether external boot will succeed.
+4. To revert, first boot the *same* Windows installation from an internal slot, without reliance on USB4 storage. Then choose **Disable and restore**. The app restores only its backed-up values, preserves unrelated edits and prompts for a restart if values change. If the fix was already set manually without an app backup, restore is unavailable rather than guessing defaults.
+
+If an operation fails, the app attempts rollback and retains its saved recovery data. Do not restart after an incomplete rollback until the configuration is reviewed. The recovery file contains the exact original registry values for the same installation/control set; it must not be imported into a different Windows installation or recovery environment without correctly targeting the original SYSTEM hive. Seek assistance if Windows cannot boot.
+
+Credit: the supplied registry workaround references [Fourtii, rahlquist, nando4 and AMZMA, eGPU.io external USB4 Windows boot guide](https://egpu.io/forums/expresscard-mpcie-m-2-adapters/guide-how-to-boot-win11-from-an-external-usb4-drive/). The implementation integrates the six settings from that supplied file with backup and restore logic; real-device USB4 boot testing is still needed.
 
 ## Automatic Updates
 

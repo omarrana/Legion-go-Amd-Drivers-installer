@@ -323,4 +323,264 @@ namespace LegionGo2Installer
             }
         }
     }
+
+    // USB4 external Windows boot workaround from the supplied eGPU.io registry guide.
+    // Only the six named, existing Windows driver Start values are eligible.
+    internal static class Usb4BootFixManager
+    {
+        private const string BackupPath = @"SOFTWARE\LegionGoAMDDriverToolkit\Usb4BootFix";
+        private const string BackupValue = "OriginalStartValues";
+        internal static readonly string[] Drivers = {
+            "UASPStor", "Usb4DeviceRouter", "Usb4HostRouter", "USBHUB3", "USBXHCI", "WpdUpFltr"
+        };
+
+        internal sealed class State
+        {
+            internal bool Configured;
+            internal bool HasBackup;
+            internal int BootCount;
+            internal string ControlSet;
+        }
+
+        private sealed class Snapshot
+        {
+            internal string ControlSet;
+            internal int[] Starts;
+        }
+
+        private static string CurrentControlSet()
+        {
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\Select"))
+            {
+                object active = k == null ? null : k.GetValue("Current");
+                object next = k == null ? null : k.GetValue("Default");
+                if (!(active is int) || !(next is int) || (int)active < 1 ||
+                    (int)active > 999 || (int)active != (int)next)
+                    throw new InvalidOperationException("The active and default Windows control sets do not match. No boot changes are allowed.");
+                return "ControlSet" + ((int)active).ToString("D3", System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static string DriverPath(string set, int index)
+        {
+            return @"SYSTEM\" + set + @"\Services\" + Drivers[index];
+        }
+
+        private static int ReadStart(RegistryKey k, string name)
+        {
+            if (k == null) throw new InvalidOperationException(name + " is not installed. No boot settings were changed.");
+            object raw = k.GetValue("Start");
+            object type = k.GetValue("Type");
+            if (!(raw is int) || k.GetValueKind("Start") != RegistryValueKind.DWord ||
+                !(type is int) || k.GetValueKind("Type") != RegistryValueKind.DWord ||
+                ((int)type != 1 && (int)type != 2) ||
+                (int)raw < 0 || (int)raw > 4)
+                throw new InvalidOperationException(name + " has an unexpected driver configuration. No new boot changes are allowed.");
+            return (int)raw;
+        }
+
+        private static int ReadDriver(string set, int index)
+        {
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(DriverPath(set, index)))
+                return ReadStart(k, Drivers[index]);
+        }
+
+        private static void WriteDriver(string set, int index, int expected, int target)
+        {
+            // Do not create a service, change its driver binary, or overwrite a concurrent edit.
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(DriverPath(set, index), true))
+            {
+                if (ReadStart(k, Drivers[index]) != expected)
+                    throw new InvalidOperationException(Drivers[index] + " changed during the operation.");
+                k.SetValue("Start", target, RegistryValueKind.DWord);
+                k.Flush();
+                if (ReadStart(k, Drivers[index]) != target)
+                    throw new InvalidOperationException(Drivers[index] + " failed verification.");
+            }
+        }
+
+        private static Snapshot Capture(string set)
+        {
+            var values = new int[Drivers.Length];
+            for (int i = 0; i < values.Length; i++) values[i] = ReadDriver(set, i);
+            return new Snapshot { ControlSet = set, Starts = values };
+        }
+
+        private static string Encode(Snapshot snapshot)
+        {
+            return snapshot.ControlSet + ":" + string.Join(",", snapshot.Starts);
+        }
+
+        private static Snapshot ReadBackup()
+        {
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(BackupPath))
+            {
+                object raw = k == null ? null : k.GetValue(BackupValue);
+                if (raw == null) return null;
+                string encoded = raw as string;
+                string[] parts = encoded == null ? new string[0] : encoded.Split(':');
+                if (parts.Length != 2 || parts[0].Length != 13 ||
+                    !parts[0].StartsWith("ControlSet", StringComparison.Ordinal))
+                    throw new InvalidOperationException("The USB4 boot backup is invalid. No settings were changed.");
+                int number;
+                if (!int.TryParse(parts[0].Substring(10), out number) || number < 1 || number > 999 ||
+                    parts[0] != "ControlSet" + number.ToString("D3", System.Globalization.CultureInfo.InvariantCulture))
+                    throw new InvalidOperationException("The USB4 boot backup has an invalid control set.");
+                string[] fields = parts[1].Split(',');
+                if (fields.Length != Drivers.Length) throw new InvalidOperationException("The USB4 boot backup is incomplete.");
+                int[] values = new int[Drivers.Length];
+                for (int i = 0; i < values.Length; i++)
+                    if (!int.TryParse(fields[i], out values[i]) || values[i] < 0 || values[i] > 3)
+                        throw new InvalidOperationException("The USB4 boot backup contains an invalid startup value.");
+                return new Snapshot { ControlSet = parts[0], Starts = values };
+            }
+        }
+
+        internal static State ReadState()
+        {
+            string set = CurrentControlSet();
+            Snapshot saved = ReadBackup();
+            if (saved != null && saved.ControlSet != set)
+                throw new InvalidOperationException("The saved USB4 backup refers to a different control set. Use the saved recovery file with expert help.");
+            Snapshot live = Capture(set);
+            int count = 0;
+            foreach (int start in live.Starts)
+            {
+                if (start == 4 && saved == null)
+                    throw new InvalidOperationException("A USB driver is explicitly disabled. No changes are allowed.");
+                if (start == 0) count++;
+            }
+            return new State { Configured = count == Drivers.Length, HasBackup = saved != null,
+                BootCount = count, ControlSet = set };
+        }
+
+        private static void SaveBackup(Snapshot snapshot, string recoveryFile)
+        {
+            // An independently accessible recovery copy is required before changing boot settings.
+            // Never overwrite an existing backup file.
+            var reg = new StringBuilder("Windows Registry Editor Version 5.00\r\n\r\n");
+            reg.Append("; USB4 boot fix - original Start values for this Windows installation only.\r\n");
+            reg.Append("; Do not restore while relying on USB4 to boot. Use the original installation/hive.\r\n\r\n");
+            for (int i = 0; i < Drivers.Length; i++)
+                reg.Append("[HKEY_LOCAL_MACHINE\\").Append(DriverPath(snapshot.ControlSet, i)).Append("]\r\n")
+                    .Append("\"Start\"=dword:").Append(snapshot.Starts[i].ToString("x8")).Append("\r\n\r\n");
+            using (var stream = new FileStream(recoveryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] preamble = Encoding.Unicode.GetPreamble();
+                byte[] data = Encoding.Unicode.GetBytes(reg.ToString());
+                stream.Write(preamble, 0, preamble.Length);
+                stream.Write(data, 0, data.Length);
+                stream.Flush(true);
+            }
+            using (RegistryKey k = Registry.LocalMachine.CreateSubKey(BackupPath))
+            {
+                if (k.GetValue(BackupValue) != null)
+                    throw new InvalidOperationException("A USB4 backup already exists. Restore it first.");
+                k.SetValue(BackupValue, Encode(snapshot), RegistryValueKind.String);
+                k.Flush();
+            }
+        }
+
+        // Testable transaction: all values are read before any write. If a change fails,
+        // restore only values this operation attempted to change, preserving other edits.
+        internal static bool ApplyChanges(int[] expected, int[] desired, Func<int, int> read, Action<int, int, int> write)
+        {
+            if (expected.Length != Drivers.Length || desired.Length != Drivers.Length)
+                throw new ArgumentException("USB4 driver value count mismatch.");
+            for (int i = 0; i < Drivers.Length; i++)
+                if (read(i) != expected[i])
+                    throw new InvalidOperationException(Drivers[i] + " changed since inspection. No values were written.");
+            var changed = new System.Collections.Generic.List<int>();
+            try
+            {
+                for (int i = 0; i < Drivers.Length; i++)
+                {
+                    if (expected[i] == desired[i]) continue;
+                    changed.Add(i);
+                    write(i, expected[i], desired[i]);
+                    if (read(i) != desired[i]) throw new InvalidOperationException("USB4 boot setting verification failed.");
+                }
+                for (int i = 0; i < Drivers.Length; i++)
+                    if (read(i) != desired[i]) throw new InvalidOperationException("USB4 boot settings changed during final verification.");
+                return changed.Count > 0;
+            }
+            catch (Exception ex)
+            {
+                bool rollbackFailed = false;
+                for (int j = changed.Count - 1; j >= 0; j--)
+                {
+                    int i = changed[j];
+                    try
+                    {
+                        int actual = read(i);
+                        if (actual == desired[i]) write(i, desired[i], expected[i]);
+                        if (read(i) != expected[i]) rollbackFailed = true;
+                    }
+                    catch { rollbackFailed = true; }
+                }
+                throw new InvalidOperationException(rollbackFailed
+                    ? "The USB4 operation failed and rollback was incomplete. Keep the saved backup and recovery file; do not restart until the settings are reviewed. " + ex.Message
+                    : "The USB4 operation failed; attempted writes were rolled back. The saved backup is retained. " + ex.Message, ex);
+            }
+        }
+
+        internal static bool Enable(string recoveryFile)
+        {
+            string set = CurrentControlSet();
+            if (ReadBackup() != null) throw new InvalidOperationException("Restore the existing USB4 backup first.");
+            Snapshot before = Capture(set);
+            bool already = true;
+            foreach (int value in before.Starts)
+            {
+                if (value == 4) throw new InvalidOperationException("A driver was explicitly disabled. Nothing was changed.");
+                if (value != 0) already = false;
+            }
+            if (already) return false;
+            SaveBackup(before, recoveryFile);
+            if (CurrentControlSet() != set) throw new InvalidOperationException("The control set changed. The backup was retained; no drivers were changed.");
+            return ApplyChanges(before.Starts, new int[Drivers.Length], i => ReadDriver(set, i),
+                (i, old, target) => WriteDriver(set, i, old, target));
+        }
+
+        // If a nonzero Start was changed by another program, leave it alone.
+        internal static int[] RestoreTargets(int[] live, int[] saved, out int preserved)
+        {
+            if (live.Length != Drivers.Length || saved.Length != Drivers.Length)
+                throw new ArgumentException("USB4 driver value count mismatch.");
+            int[] targets = (int[])live.Clone();
+            preserved = 0;
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (saved[i] == 0)
+                {
+                    if (live[i] != 0) preserved++;
+                    continue; // already boot-start when backed up
+                }
+                if (live[i] == 0) targets[i] = saved[i];
+                else if (live[i] != saved[i]) preserved++;
+            }
+            return targets;
+        }
+
+        internal static bool Restore(out int preserved)
+        {
+            string set = CurrentControlSet();
+            Snapshot saved = ReadBackup();
+            if (saved == null || saved.ControlSet != set)
+                throw new InvalidOperationException("No valid backup for the current Windows control set. No defaults will be guessed.");
+            Snapshot live = Capture(set);
+            int[] targets = RestoreTargets(live.Starts, saved.Starts, out preserved);
+            if (CurrentControlSet() != set) throw new InvalidOperationException("The control set changed. The backup was retained; no drivers were changed.");
+            bool changed = ApplyChanges(live.Starts, targets, i => ReadDriver(set, i),
+                (i, old, target) => WriteDriver(set, i, old, target));
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(BackupPath, true))
+            {
+                if (k == null || !string.Equals(k.GetValue(BackupValue) as string, Encode(saved), StringComparison.Ordinal))
+                    throw new InvalidOperationException("The saved USB4 backup changed unexpectedly. Review the current settings before restarting.");
+                k.DeleteValue(BackupValue);
+                k.Flush();
+            }
+            return changed;
+        }
+    }
 }

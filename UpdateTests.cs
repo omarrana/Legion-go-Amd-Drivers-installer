@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.CodeDom.Compiler;
 using Microsoft.CSharp;
 using System.Security.Cryptography;
+using System.Linq;
 
 namespace LegionGo2Installer
 {
@@ -42,6 +43,17 @@ namespace LegionGo2Installer
                 Rectangle page = SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 654), scale);
                 AssertSeparated(sections, canvas, scale);
                 AssertSeparated(installCards, page, scale);
+                AssertSeparated(new[] { new Rectangle(0, 0, 1136, 49), new Rectangle(0, 49, 1136, 31),
+                    new Rectangle(0, 92, 1136, 300), new Rectangle(0, 406, 1136, 248) }, page, scale);
+                AssertSeparated(new[] { new Rectangle(24, 10, 1088, 39), new Rectangle(24, 53, 1088, 32),
+                    new Rectangle(24, 87, 1088, 32), new Rectangle(24, 123, 1088, 58),
+                    new Rectangle(24, 185, 538, 54), new Rectangle(574, 185, 538, 54),
+                    new Rectangle(24, 245, 1088, 43) },
+                    SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 300), scale), scale);
+                AssertSeparated(new[] { new Rectangle(24, 10, 1088, 39), new Rectangle(24, 53, 1088, 36),
+                    new Rectangle(24, 92, 1088, 58), new Rectangle(24, 154, 538, 54),
+                    new Rectangle(574, 154, 538, 54), new Rectangle(24, 212, 1088, 26) },
+                    SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 248), scale), scale);
                 Rectangle action = SurfaceGeometry.Rect(new Rectangle(1030, 14, 336, 64), scale);
                 Assert(action.Width > 100 && action.Height > 20, "Primary button must remain accessible.");
                 Console.WriteLine("Layout " + screen.Width + "x" + screen.Height + ": " +
@@ -165,9 +177,59 @@ namespace LegionGo2Installer
             finally { Directory.Delete(root, true); }
         }
 
+        static void TestUsb4BootFix()
+        {
+            // In-memory simulations only: never edit the CI runner's boot registry.
+            Assert(Usb4BootFixManager.Drivers.SequenceEqual(new[] {
+                "UASPStor", "Usb4DeviceRouter", "Usb4HostRouter", "USBHUB3", "USBXHCI", "WpdUpFltr"
+            }), "USB4 allow-list must match the supplied fix exactly.");
+            int[] original = { 3, 3, 3, 0, 1, 2 };
+            int[] live = (int[])original.Clone();
+            int[] boot = new int[6];
+            int writes = 0;
+            Action<int, int, int> write = delegate(int i, int expected, int target)
+            {
+                Assert(live[i] == expected, "No concurrent writes may be overwritten.");
+                live[i] = target;
+                writes++;
+            };
+            Assert(Usb4BootFixManager.ApplyChanges(original, boot, i => live[i], write), "Enable must change only nonzero values.");
+            Assert(live.SequenceEqual(boot) && writes == 5, "All six drivers must be configured; existing Boot value unchanged.");
+            int preserved;
+            int[] restored = Usb4BootFixManager.RestoreTargets(live, original, out preserved);
+            Assert(preserved == 0 && restored.SequenceEqual(original), "Restore must reproduce original mixed Start values.");
+            Assert(Usb4BootFixManager.ApplyChanges(boot, restored, i => live[i], write), "Restore must apply saved values.");
+            Assert(live.SequenceEqual(original), "Restore must return to the original values.");
+
+            // One failure after a value was written must roll back prior and attempted changes.
+            bool failOnce = true;
+            Action<int, int, int> interrupted = delegate(int i, int expected, int target)
+            {
+                write(i, expected, target);
+                if (i == 2 && failOnce) { failOnce = false; throw new IOException("Simulated failure."); }
+            };
+            AssertThrows(() => Usb4BootFixManager.ApplyChanges(original, boot, i => live[i], interrupted), "Interrupted enable must fail.");
+            Assert(live.SequenceEqual(original), "All attempted writes must roll back after a partial failure.");
+            live[4] = 2;
+            int writesBefore = writes;
+            AssertThrows(() => Usb4BootFixManager.ApplyChanges(original, boot, i => live[i], write), "Preflight must detect concurrent edits.");
+            Assert(writes == writesBefore && live[4] == 2, "Preflight must not write any values.");
+
+            live = (int[])boot.Clone();
+            live[1] = 4;
+            live[3] = 2;
+            restored = Usb4BootFixManager.RestoreTargets(live, original, out preserved);
+            Assert(restored[0] == 3 && restored[1] == 4 && restored[3] == 2 && preserved == 2,
+                "Restore must preserve edits and values that were originally Boot.");
+            Assert(!Usb4BootFixManager.ApplyChanges(boot, boot, i => boot[i],
+                delegate { throw new Exception("No-op must not write."); }), "Already configured must be a no-op.");
+            Console.WriteLine("USB4 boot allow-list, mixed values, no-op, preflight, rollback and restore tests passed (in-memory).");
+        }
+
         static void Main()
         {
             TestLayout();
+            TestUsb4BootFix();
             TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +

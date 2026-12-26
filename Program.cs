@@ -480,7 +480,9 @@ namespace LegionGo2Installer
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
-        Button btnDisplayFixAuto, btnDisplayFixDisable;
+        Button btnDisplayFixAuto, btnDisplayFixDisable, btnUsb4Enable, btnUsb4Restore;
+        Label lblUsb4State, lblUsb4Result;
+        Usb4BootFixManager.State usb4State;
         Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
         DisplayFixManager.State displayFixState;
         bool displayFixBusy;
@@ -687,21 +689,24 @@ namespace LegionGo2Installer
             dashboard.Put(console, log, 20, 18, 1096, 522, 21, false, "Consolas");
 
             Panel displayFix = pages[3];
-            dashboard.Label(displayFix, "AMD eGPU internal display", 0, 0, 1136, 49, 37, UI.Fg, true);
-            dashboard.Label(displayFix, "Optional workaround for internal-screen fullscreen freezes.", 0, 49, 1136, 31, 22, UI.Muted, false);
-            Card helper = dashboard.Box(displayFix, 0, 96, 1136, 256);
-            dashboard.Label(helper, "Background display helper", 24, 14, 1088, 40, 29, UI.Fg, true);
-            lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 60, 1088, 39, 23, UI.Accent2, true);
-            dashboard.Label(helper, "The optional helper starts at sign-in. Its nearly invisible one-pixel overlay activates only when an AMD Radeon RX adapter is detected.", 24, 107, 1088, 76, 22, UI.Muted, false);
-            btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 190, 538, 54, 22, true);
-            btnDisplayFixDisable = dashboard.Button(helper, "Disable and restore", 574, 190, 538, 54, 22, false);
+            dashboard.Label(displayFix, "eGPU && USB4 fixes", 0, 0, 1136, 49, 37, UI.Fg, true);
+            dashboard.Label(displayFix, "Optional workarounds for fullscreen freezes and external Windows boot.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            Card helper = dashboard.Box(displayFix, 0, 92, 1136, 300);
+            dashboard.Label(helper, "AMD eGPU internal display", 24, 10, 1088, 39, 29, UI.Fg, true);
+            lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 53, 1088, 32, 22, UI.Accent2, true);
+            lblDisplayFixMpo = dashboard.Label(helper, "MPO configuration: checking", 24, 87, 1088, 32, 21, UI.Accent2, true);
+            dashboard.Label(helper, "Enable starts the automatic RX overlay and disables MPO. Disable removes the helper and restores MPO. Restart if MPO changes.", 24, 123, 1088, 58, 21, UI.Muted, false);
+            btnDisplayFixAuto = dashboard.Button(helper, "Enable automatic", 24, 185, 538, 54, 22, true);
+            btnDisplayFixDisable = dashboard.Button(helper, "Disable and restore", 574, 185, 538, 54, 22, false);
+            lblDisplayFixResult = dashboard.Label(helper, "Experimental workaround; tested prototype on Go 2 + RX 9070 XT. No game injection.", 24, 245, 1088, 43, 19, UI.Muted, false);
 
-            Card mpo = dashboard.Box(displayFix, 0, 368, 1136, 286);
-            dashboard.Label(mpo, "Windows composition (MPO)", 24, 12, 1088, 39, 27, UI.Fg, true);
-            lblDisplayFixMpo = dashboard.Label(mpo, "MPO configuration: checking", 24, 54, 1088, 36, 22, UI.Accent2, true);
-            dashboard.Label(mpo, "Enable applies the MPO workaround and starts the helper. Disable removes the helper and restores the saved MPO setting (or Windows defaults). Restart if the MPO setting changes.", 24, 97, 1088, 79, 21, UI.Muted, false);
-            lblDisplayFixResult = dashboard.Label(mpo, "Overlay prototype verified on Go 2 + RX 9070 XT; other combinations and this packaged helper need testing.", 24, 183, 1088, 40, 19, UI.Muted, false);
-            dashboard.Label(mpo, "No game injection. No third-party overlay required.", 24, 228, 1088, 48, 19, UI.Muted, false);
+            Card usb4 = dashboard.Box(displayFix, 0, 406, 1136, 248);
+            dashboard.Label(usb4, "USB4 Windows boot fix", 24, 10, 1088, 39, 29, UI.Fg, true);
+            lblUsb4State = dashboard.Label(usb4, "Status: checking Windows drivers", 24, 53, 1088, 36, 22, UI.Accent2, true);
+            dashboard.Label(usb4, "For Windows on an external USB4 SSD. Backs up six driver startup values before changing them. Experimental: have recovery media. Restart required after changes.", 24, 92, 1088, 58, 21, UI.Muted, false);
+            btnUsb4Enable = dashboard.Button(usb4, "Enable USB4 boot fix", 24, 154, 538, 54, 22, true);
+            btnUsb4Restore = dashboard.Button(usb4, "Disable and restore", 574, 154, 538, 54, 22, false);
+            lblUsb4Result = dashboard.Label(usb4, "Applies to this running Windows installation only.", 24, 212, 1088, 26, 19, UI.Muted, false);
 
             Card footer = dashboard.Box(root, 24, 786, 1388, 92);
             lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
@@ -758,7 +763,7 @@ namespace LegionGo2Installer
             detailTips.ReshowDelay = 100;
             detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
-                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult })
+                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result })
             {
                 Label item = label;
                 detailTips.SetToolTip(item, item.Text);
@@ -780,6 +785,11 @@ namespace LegionGo2Installer
             btnDisplayFixDisable.Enabled = available && known && configured;
             btnDisplayFixAuto.BackColor = btnDisplayFixAuto.Enabled ? UI.Accent : UI.CardBorder;
             btnDisplayFixDisable.BackColor = btnDisplayFixDisable.Enabled ? UI.Btn2 : UI.CardBorder;
+            bool usb4Known = usb4State != null;
+            btnUsb4Enable.Enabled = available && usb4Known && !usb4State.Configured && !usb4State.HasBackup;
+            btnUsb4Restore.Enabled = available && usb4Known && usb4State.HasBackup;
+            btnUsb4Enable.BackColor = btnUsb4Enable.Enabled ? UI.Accent : UI.CardBorder;
+            btnUsb4Restore.BackColor = btnUsb4Restore.Enabled ? UI.Btn2 : UI.CardBorder;
         }
 
         void ShowDisplayFixState()
@@ -810,6 +820,7 @@ namespace LegionGo2Installer
             if (displayFixBusy) return;
             displayFixBusy = true;
             UpdateUi();
+            RefreshUsb4State();
             try
             {
                 displayFixState = await Task.Run(delegate { return DisplayFixManager.ReadState(); });
@@ -873,8 +884,13 @@ namespace LegionGo2Installer
 
         void PromptMpoRestart()
         {
+            PromptRestart("MPO change");
+        }
+
+        void PromptRestart(string change)
+        {
             if (IsDisposed) return;
-            if (MessageBox.Show(this, "Windows must restart to apply the MPO change. Save any open work first.\n\nRestart now?",
+            if (MessageBox.Show(this, "Windows must restart to apply the " + change + ". Save any open work first.\n\nRestart now?",
                 "Restart required", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try
@@ -925,6 +941,95 @@ namespace LegionGo2Installer
             }
         }
 
+        void RefreshUsb4State()
+        {
+            try
+            {
+                usb4State = Usb4BootFixManager.ReadState();
+                lblUsb4State.Text = usb4State.Configured
+                    ? (usb4State.HasBackup ? "Configured: 6/6 drivers set to Boot (backup saved)" : "Already configured: 6/6 drivers set to Boot (no saved backup)")
+                    : (usb4State.HasBackup ? "Partial configuration: restore saved settings first" :
+                        "Not configured: " + usb4State.BootCount + "/6 drivers set to Boot");
+                lblUsb4State.ForeColor = usb4State.Configured ? UI.Good : usb4State.HasBackup ? UI.Warn : UI.Muted;
+            }
+            catch (Exception ex)
+            {
+                usb4State = null;
+                lblUsb4State.Text = "Unavailable: " + ex.Message;
+                lblUsb4State.ForeColor = UI.Warn;
+            }
+        }
+
+        async Task RunUsb4FixAsync(bool enable)
+        {
+            if (displayFixBusy || running || downloadingApp || usb4State == null ||
+                (enable ? !btnUsb4Enable.Enabled : !btnUsb4Restore.Enabled)) return;
+            string prompt = enable
+                ? "Configure USB4 boot for this running Windows installation?\n\n"
+                  + "Six existing USB/USB4 driver Start values will be set to Boot. This is a community workaround, not a guaranteed Windows boot fix. "
+                  + "Boot settings are sensitive and Windows may fail to start. Back up your data, have Windows recovery media and your BitLocker recovery key (if enabled). "
+                  + "Save the recovery file on a different accessible drive before proceeding."
+                : "Restore the exact saved USB4 boot settings?\n\n"
+                  + "WARNING: If Windows currently boots from an external USB4 SSD, restoring the original values may make it unbootable. "
+                  + "Move the SSD back to an internal slot and boot that Windows installation first. Continue only if this installation does not rely on USB4 to boot. Have recovery media available.";
+            if (MessageBox.Show(this, prompt, "USB4 Windows boot fix", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            string recoveryPath = null;
+            if (enable)
+            {
+                using (var dialog = new SaveFileDialog {
+                    Title = "Save original USB4 boot settings to a separate accessible drive",
+                    Filter = "Registry recovery backup (*.reg)|*.reg",
+                    DefaultExt = "reg",
+                    FileName = "LegionGo-USB4-Boot-Backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".reg",
+                    AddExtension = true
+                })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    recoveryPath = dialog.FileName;
+                }
+            }
+
+            displayFixBusy = true;
+            lblUsb4Result.Text = "Working...";
+            lblUsb4Result.ForeColor = UI.Muted;
+            UpdateUi();
+            bool changed = false;
+            int preserved = 0;
+            bool succeeded = false;
+            try
+            {
+                changed = await Task.Run(delegate
+                {
+                    return enable ? Usb4BootFixManager.Enable(recoveryPath) : Usb4BootFixManager.Restore(out preserved);
+                });
+                succeeded = true;
+                string result = enable
+                    ? (changed ? "USB4 boot values configured. Restart required. Backup saved." : "All six values were already set to Boot.")
+                    : (changed ? "USB4 values restored. Restart required." : "No boot value changes were needed.");
+                if (preserved > 0) result += " External edits preserved: " + preserved + ".";
+                lblUsb4Result.Text = result;
+                lblUsb4Result.ForeColor = UI.Good;
+                AppendLog(result, UI.Good);
+                if (enable && changed) AppendLog("USB4 recovery file: " + recoveryPath, UI.Muted);
+            }
+            catch (Exception ex)
+            {
+                lblUsb4Result.Text = "USB4 boot fix: " + ex.Message;
+                lblUsb4Result.ForeColor = UI.Bad;
+                AppendLog(lblUsb4Result.Text, UI.Bad);
+                MessageBox.Show(this, lblUsb4Result.Text, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                RefreshUsb4State();
+                displayFixBusy = false;
+                UpdateUi();
+            }
+            if (succeeded && changed) PromptRestart("USB4 boot settings");
+        }
+
         void FitWindowToScreen()
         {
             if (WindowState != FormWindowState.Normal) return;
@@ -953,6 +1058,8 @@ namespace LegionGo2Installer
             btnLog.Click += delegate { OpenLog(); };
             btnDisplayFixAuto.Click += async delegate { await EnableDisplayFixAsync(); };
             btnDisplayFixDisable.Click += async delegate { await DisableDisplayFixAsync(); };
+            btnUsb4Enable.Click += async delegate { await RunUsb4FixAsync(true); };
+            btnUsb4Restore.Click += async delegate { await RunUsb4FixAsync(false); };
             btnDonate.Click += delegate
             {
                 try
@@ -1024,7 +1131,7 @@ namespace LegionGo2Installer
                 if (running || downloadingApp || displayFixBusy)
                 {
                     e.Cancel = true;
-                    MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU display-fix operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
+                    MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU or USB4 operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             };
@@ -1503,7 +1610,7 @@ namespace LegionGo2Installer
 
         void StartRun()
         {
-            if (running || downloadingApp) return;
+            if (running || downloadingApp || displayFixBusy) return;
             Mode m = CurrentMode();
 
             if (NeedsInstaller() && !ValidatePathHint(true))
