@@ -160,6 +160,6 @@ begin
     Log('Startup task cleanup failed: ' + GetExceptionMessage);
     if not UninstallSilent then
       MsgBox('Uninstall was stopped before deleting the application. Review the startup tasks in Windows Task Scheduler, close Control Center, and retry.' +
-        #13#10 + #13#10 + GetExceptionMessage, mbError, MB_OK);
+        Chr(13) + Chr(10) + Chr(13) + Chr(10) + GetExceptionMessage, mbError, MB_OK);
   end;
 end;
