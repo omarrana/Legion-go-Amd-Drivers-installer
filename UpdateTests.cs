@@ -340,7 +340,9 @@ namespace LegionGo2Installer
             Assert(LegionPowerManager.IsSupportedDevice("Lenovo", "83N1"), "Go 2 variant must match.");
             Assert(!LegionPowerManager.IsSupportedDevice("Other", "83E1"), "Other manufacturers must not match.");
             Assert(!LegionPowerManager.IsSupportedDevice("LENOVO", "83L3"), "Unverified Go S mode switching is blocked.");
-            Assert(!LegionPowerManager.IsPreset(255) && LegionPowerManager.IsBatteryMode(255), "Custom is a distinct, battery-only configuration option.");
+            Assert(!LegionPowerManager.IsPreset(255) && LegionPowerManager.IsFirmwareMode(255), "Custom is a distinct firmware mode.");
+            Assert(!LegionPowerManager.IsFirmwareMode(256) && LegionPowerManager.IsProfile(256, true) &&
+                !LegionPowerManager.IsProfile(256, false), "Eco is a battery-only configuration, never a firmware ID.");
             string library = @"D:\SteamLibrary\steamapps\common";
             string game = @"D:\SteamLibrary\steamapps\common\ExampleGame\Binaries\game.exe";
             string manual = @"E:\Games\Example\game.exe";
@@ -451,7 +453,7 @@ namespace LegionGo2Installer
             Assert(custom.Target(false, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Performance, "AC preset is configurable.");
             Assert(custom.Target(false, TimeSpan.Zero, PowerLineStatus.Offline) == LegionThermalMode.Balanced, "Battery preset is configurable.");
             Assert(custom.Target(true, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Quiet, "Gaming setting takes precedence even on AC.");
-            AssertThrows(() => new GamePowerPolicy(LegionThermalMode.Quiet, (LegionThermalMode)255, LegionThermalMode.Performance), "Reject unsupported AC preset.");
+            AssertThrows(() => new GamePowerPolicy(LegionThermalMode.Quiet, LegionThermalMode.Eco, LegionThermalMode.Performance), "Reject Eco as an AC profile.");
 
             LegionThermalMode live = LegionThermalMode.Performance;
             PowerLineStatus source = PowerLineStatus.Unknown;
@@ -500,58 +502,96 @@ namespace LegionGo2Installer
 
         static void TestBatteryEcoAndResume()
         {
-            var eco = LegionThermalMode.Custom;
-            var policy = new GamePowerPolicy(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance);
-            Assert(LegionPowerManager.ModeName(eco) == "Eco (Custom)", "Custom mode label reflects the saved profile.");
-            Assert(!LegionPowerManager.IsBatteryMode(4) && !LegionPowerManager.IsBatteryMode(254), "Unexpected firmware modes remain blocked.");
-            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Unknown) == LegionThermalMode.Quiet,
+            var eco = LegionThermalMode.Eco;
+            var custom = LegionThermalMode.Custom;
+            var settings = new GamePowerSettings { Idle = eco, PluggedIn = custom, Gaming = custom,
+                PluggedInWatts = 18, GamingWatts = 25 };
+            var policy = new GamePowerPolicy(settings);
+            Assert(LegionPowerManager.ModeName(eco) == "Eco (12 W)", "Eco label states fixed wattage.");
+            Assert(!LegionPowerManager.IsFirmwareMode(4) && !LegionPowerManager.IsFirmwareMode(256), "Unrecognized IDs blocked.");
+            Assert(policy.TargetState(false, TimeSpan.Zero, PowerLineStatus.Unknown).Mode == LegionThermalMode.Quiet,
                 "Unknown initial power source must not select Eco.");
-            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Offline) == eco, "Battery desktop selects Eco.");
-            Assert(policy.Target(false, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Balanced, "AC desktop never selects Eco.");
+            Assert(policy.TargetState(false, TimeSpan.Zero, PowerLineStatus.Offline).Limits.Equals(PowerLimits.Fixed(12)), "Eco requests all three limits at 12 W.");
+            Assert(policy.TargetState(false, TimeSpan.Zero, PowerLineStatus.Online).Limits.Equals(PowerLimits.Fixed(18)), "Plugged in has its own custom wattage.");
             AssertThrows(() => new GamePowerPolicy(eco, LegionThermalMode.Balanced, eco), "Eco cannot be a gaming profile.");
             AssertThrows(() => new GamePowerPolicy(eco, eco, LegionThermalMode.Performance), "Eco cannot be a plugged-in profile.");
+            AssertThrows(() => PowerLimits.Fixed(36), "Wattage above UI range rejected.");
+            AssertThrows(() => PowerLimits.Fixed(4), "Wattage below UI range rejected.");
+            AssertThrows(() => new PowerLimits(20, 10, 30), "Unordered power limits rejected.");
+            Assert(LegionPowerManager.MaxCustomWatts("83N0") == 35 && LegionPowerManager.MaxCustomWatts("83E1") == 25,
+                "Model-specific custom limit.");
+            Assert(GamePowerSettings.DecodeWatts(12, 20) == 12 && GamePowerSettings.DecodeWatts(65, 20) == 20,
+                "Settings validate stored power limits.");
+            var defaultLimits = new PowerLimits(35, 37, 45);
+            Assert(defaultLimits.WritesTo(PowerLimits.Fixed(12)).Select(x => x.Key).SequenceEqual(
+                new [] { PowerLimits.SplId, PowerLimits.SpptId, PowerLimits.FpptId }),
+                "Lower sustained, slow, fast limits in safe order.");
+            Assert(PowerLimits.Fixed(12).WritesTo(defaultLimits).Select(x => x.Key).SequenceEqual(
+                new [] { PowerLimits.FpptId, PowerLimits.SpptId, PowerLimits.SplId }),
+                "Raise fast, slow, sustained limits in safe order.");
+            Assert(!PowerLimits.Fixed(12).WritesTo(PowerLimits.Fixed(12)).Any(), "No redundant writes.");
 
-            LegionThermalMode live = LegionThermalMode.Quiet;
+            ThermalState live = new ThermalState(LegionThermalMode.Quiet);
             PowerLineStatus source = PowerLineStatus.Offline;
             string game = null;
             TimeSpan time = TimeSpan.Zero;
             int writes = 0;
-            Action<LegionThermalMode, LegionThermalMode> change = (a, b) =>
-                { Assert(live == a, "Verify mode before switching."); live = b; writes++; };
-            var session = new GamePowerSession(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+            Action<ThermalState, ThermalState> change = (a, b) =>
+                { Assert(live.Equals(a), "Verify full state before switching."); live = b; writes++; };
+            var session = new GamePowerSession(new GamePowerPolicy(settings),
                 () => live, change, () => game, () => time, () => source);
             session.Tick();
-            Assert(live == eco && writes == 1, "Battery idle selects the stored Custom profile once.");
+            Assert(live.Limits.Equals(PowerLimits.Fixed(12)) && writes == 1, "Battery Eco actively applies 12 W.");
             session.Tick();
             Assert(writes == 1, "No repeated Custom writes.");
-            source = PowerLineStatus.Online; session.Tick();
-            Assert(live == LegionThermalMode.Balanced && writes == 2, "Plugging in selects Balanced.");
+            source = PowerLineStatus.Online;
+            live = new ThermalState(custom, defaultLimits);
+            session.Tick();
+            Assert(!session.Paused && live.Limits.Equals(PowerLimits.Fixed(18)) && writes == 2,
+                "Plugging in resets firmware limits; switch to independently configured AC watts.");
             source = PowerLineStatus.Offline; session.Tick();
-            Assert(live == eco && writes == 3, "Unplugging returns to Eco.");
+            Assert(live.Limits.Equals(PowerLimits.Fixed(12)) && writes == 3, "Unplugging returns to 12 W.");
             game = "Game"; time = TimeSpan.FromSeconds(1); session.Tick();
-            Assert(live == LegionThermalMode.Performance && writes == 4, "Gaming overrides Eco immediately.");
+            Assert(live.Limits.Equals(PowerLimits.Fixed(25)) && writes == 4, "Gaming changes wattage even when Custom mode was already active.");
             game = null; time = TimeSpan.FromSeconds(12); session.Tick();
-            Assert(live == LegionThermalMode.Performance && writes == 4, "Eco honors the gaming cooldown.");
+            Assert(live.Limits.Equals(PowerLimits.Fixed(25)) && writes == 4, "Eco honors the gaming cooldown.");
             time = TimeSpan.FromSeconds(13); session.Tick();
-            Assert(live == eco && writes == 5, "Game exit returns to Eco on battery.");
+            Assert(live.Limits.Equals(PowerLimits.Fixed(12)) && writes == 5, "Game exit returns to Eco on battery.");
             bool restored;
             session.Stop(out restored);
-            Assert(restored && live == LegionThermalMode.Quiet, "Clean stop restores the initial factory preset.");
+            Assert(restored && live.Mode == LegionThermalMode.Quiet, "Clean stop restores the initial factory preset.");
 
-            // Exit only can leave Custom active. Opening again must accept the
-            // current profile as the new session's baseline, not reject it.
-            live = eco;
-            session = new GamePowerSession(eco, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+            // Exit only can leave Custom active. Opening again uses actual limits.
+            live = new ThermalState(custom, new PowerLimits(10, 15, 20));
+            var original = live;
+            settings.Idle = custom;
+            settings.IdleWatts = 14;
+            session = new GamePowerSession(new GamePowerPolicy(settings),
                 () => live, change, () => game, () => time, () => source);
+            session.Tick();
+            Assert(!session.Paused && session.InitialState.Equals(original) && live.Limits.Equals(PowerLimits.Fixed(14)),
+                "Battery Custom is independent of Eco; capture original triple.");
+            session.Stop(out restored);
+            Assert(restored && live.Equals(original), "Restore exact original Custom power limits.");
+
+            session = new GamePowerSession(new GamePowerPolicy(settings),
+                () => live, change, () => game, () => time, () => source);
+            session.Tick();
+            live = new ThermalState(custom, PowerLimits.Fixed(17));
             int before = writes;
             session.Tick();
-            Assert(!session.Paused && session.Original == eco && writes == before, "Reopen from Custom without redundant writes.");
-            source = PowerLineStatus.Online; session.Tick();
-            Assert(live == LegionThermalMode.Balanced, "Resume from Custom still responds to AC changes.");
-            live = LegionThermalMode.Quiet; before = writes; session.Tick();
-            Assert(session.Paused, "An external override still pauses Eco automation.");
+            Assert(session.Paused && writes == before, "A wattage-only external override pauses automation.");
             session.Stop(out restored);
-            Assert(!restored && live == LegionThermalMode.Quiet && writes == before, "External override is preserved.");
+            Assert(!restored && live.Limits.Equals(PowerLimits.Fixed(17)) && writes == before, "External wattage override is preserved.");
+
+            // A firmware failure must never mark the target as verified, nor retry.
+            live = new ThermalState(LegionThermalMode.Quiet);
+            var failure = new GamePowerSession(new GamePowerPolicy(settings),
+                () => live, (a, b) => { throw new IOException("Firmware refused Custom watts"); },
+                () => null, () => time, () => source);
+            failure.Tick();
+            Assert(failure.Paused && failure.ExpectedState.Mode == LegionThermalMode.Quiet,
+                "Do not report Custom watts when applying fails.");
 
             Assert(!new GamePowerSettings().ResumeOnLaunch, "No automatic resume without prior consent.");
             Assert(!GamePowerSettings.DecodeResumeOnLaunch(null) && !GamePowerSettings.DecodeResumeOnLaunch(0) &&
@@ -562,7 +602,7 @@ namespace LegionGo2Installer
             Assert(!GamePowerPolicy.KeepResumeAfterStop(false, true, true), "Explicit stop clears preference.");
             Assert(!GamePowerPolicy.KeepResumeAfterStop(true, false, true), "Update never invents consent.");
             Assert(!GamePowerPolicy.KeepResumeAfterStop(true, true, false), "Update does not resume after external override or failed restore.");
-            Console.WriteLine("Battery Eco and resume policy: battery-only selection, AC/game priority, cooldown, restart baseline, override/restore and consent checks passed (in-memory).");
+            Console.WriteLine("Custom/Eco power policy: independent watts, firmware IDs and write ordering, AC resets, same-mode gaming transitions, exact restore, manual overrides and resume checks passed (in-memory).");
         }
 
         static void TestAppUpdateWhileMonitoring()
