@@ -13,9 +13,10 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
-## What's new in v1.0.8 (test build)
+## What's new in v1.0.8
 
-- **Automatic Power Mode (experimental):** switch the Lenovo firmware thermal preset when installed or automatically detected games run, and return to the desktop preset after a short cooldown. Intended for Legion Go 1 and Go 2.
+- **Windows setup:** install to Program Files, with Start menu and optional desktop shortcuts and a standard Windows uninstaller. The portable EXE remains available.
+- **Automatic Power Mode (experimental):** switch the Lenovo firmware thermal preset on the first detected game (one-second polling), and return to the desktop preset after a 12-second cooldown. Intended for Legion Go 1 and Go 2.
 - **System tray:** close or minimize the window while monitoring to keep it running; double-click the tray icon to reopen, or choose **Exit & restore** to stop and quit.
 - **Start monitoring with Windows (opt-in):** launch the monitor at sign-in to the current Windows account from a protected Program Files installation. Uncheck to remove the task.
 
@@ -71,6 +72,16 @@ The device is automatically detected using the BIOS model and AMD GPU ID. Manual
 Legion Go Control Center uses a graphite theme, red actions, cyan status labels, an original logo, larger touch controls, and separate **Install**, **Updates**, **Activity**, and **eGPU fix** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
 
 ## Installation
+
+### Recommended: Windows setup
+
+1. Download **LegionGo-Control-Center-Setup.exe** from [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases). Run it and approve the Windows administrator prompt. Setup installs into the standard protected Program Files directory and creates a Start menu shortcut; the desktop shortcut is optional.
+2. Launch Legion Go Control Center from the Start menu or desktop. The driver management and eGPU settings are unchanged. Automatic Power Mode and sign-in startup are still opt-in in the Power mode view.
+3. Before upgrading with Setup or uninstalling, choose **Exit & restore** from the tray if the power monitor is active, then close Control Center. Use the existing **Update & Restart** for ordinary application updates; it replaces the installed EXE in place. Windows Installed Apps may continue showing the setup package version until Setup is run again.
+4. To uninstall, use Windows **Settings > Apps > Installed apps > Legion Go Control Center > Uninstall**. The uninstaller removes the installed application, shortcuts and verified power-monitor sign-in tasks pointing to that installed EXE (not tasks pointing to a different portable copy). It does not force-close the monitor or revert the separate driver, AMD eGPU/MPO, NVIDIA Code 43 or USB4 boot workarounds. If you no longer want the display helper, use **Disable and restore** in the eGPU view *before* uninstalling. Follow the individual recovery instructions for the other workarounds; particularly, never blindly revert USB4 boot settings from a USB4-booted Windows system. Recovery data is retained. The installer and application are unsigned; keep Windows security protection enabled.
+
+### Portable EXE
+
 https://youtu.be/cJt9rMV_WdU?is=Q5Ss15IQCmKhGRpH
 
 1. Download `LegionGo2-Installer.exe` from [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases).
@@ -129,7 +140,7 @@ Open **Power mode** in the sidebar. The default **Desktop / no game** profile is
 1. Leave **Automatic detection: game libraries + fullscreen** enabled. No manual game list is required. The app checks Steam libraries, Epic install manifests, Ubisoft Connect and GOG game registry entries, EA/Origin installation metadata and standard EA/Xbox game folders across local drives. The library lookup is refreshed every two minutes. For other games, it checks whether the foreground window covers its monitor without a conventional title bar (including borderless fullscreen). The first matching fullscreen poll activates the gaming preset until that process exits, including when you Alt+Tab. Common browsers, launchers, video players and desktop processes are excluded. **Add game .exe (optional)** provides an exact-path fallback for games not detected automatically. Settings and paths are stored locally for next time.
 2. Select **Enable automatic switching**. Close or minimize the window to keep the monitor running in the notification area (system tray). Double-click its icon to reopen Control Center. It checks every second and switches as soon as a game is detected (plus the firmware response time), and waits approximately 12 seconds after the last detected game before returning to your desktop profile.
 3. **Stop & restore** stops monitoring and restores the original preset if the current mode is still the mode the app applied. The tray menu includes **Stop & restore** (reopens the app) and **Exit & restore** (quits). Closing the window while monitoring no longer exits the process. A manual change from Legion Space or another app pauses monitoring rather than fighting it. If the interface is unavailable, the mode is Custom, or the firmware does not confirm the requested mode, automation stops or pauses; review the setting manually. To resume, stop and enable again.
-4. Optional: to start monitoring at sign-in, close the app and copy the executable into a new protected subfolder of Program Files, e.g. `C:\Program Files\Legion Go Control Center\LegionGo2-Installer.exe` (approve Windows' administrative copy prompt). Run that executable, enable automatic switching, then check **Start monitoring with Windows** and review the confirmation. The app creates a visible Task Scheduler logon task for your Windows account using its required elevated interactive token; it stores no password. Startup is rejected if the executable or enclosing directories are not suitably administrator-owned and protected against non-admin modification, or contain a junction/symbolic link. Do not weaken ACLs or disable security software. The existing in-place updater can update that same executable. Unchecking the option removes the scheduled task without stopping the current monitor; disable the option before moving or deleting the executable. If startup cannot initialize the device, the UI opens so you can review the failure. No separate background service is installed.
+4. Optional: to start monitoring at sign-in, use the Windows setup package above (recommended). If using the portable EXE instead, close the app and copy it into a new protected subfolder of Program Files, e.g. `C:\Program Files\Legion Go Control Center\LegionGo2-Installer.exe` (approve Windows' administrative copy prompt). Launch the installed or protected portable executable, enable automatic switching, then check **Start monitoring with Windows** and review the confirmation. The app creates a visible Task Scheduler logon task for your Windows account using its required elevated interactive token; it stores no password. Startup is rejected if the executable or enclosing directories are not suitably administrator-owned and protected against non-admin modification, or contain a junction/symbolic link. Do not weaken ACLs or disable security software. The existing in-place updater can update that same executable. Unchecking the option removes the scheduled task without stopping the current monitor; disable the option before moving or deleting the executable. If startup cannot initialize the device, the UI opens so you can review the failure. No separate background service is installed.
 5. Stop monitoring before installing drivers or updating the app. Abrupt termination or Windows shutdown may leave the last selected preset active. The startup task is not removed by Exit & restore, so the monitor will start again at the next sign-in if you leave it enabled.
 
 Only detected Lenovo Legion Go 1 (83E1) and Go 2 (83N0/83N1) models are eligible for this first build. Game detection and transition logic are covered by in-memory automated tests; real-device WMI behavior, tray interaction, sign-in startup and Legion Space coexistence require user testing. The library and fullscreen detections are best-effort heuristics. Custom install paths, protected processes or unrecognized games played in a regular window may be missed; other fullscreen apps may be classified as games. Fullscreen detection uses read-only window geometry and does not inject into games or require GPU performance polling. Exact executable selection offers a manual fallback.
@@ -162,7 +173,7 @@ Run:
 
 `Build-And-Start-GUI.cmd`
 
-GitHub Actions automatically builds and tests the application. Versioned release tags, such as `v1.0.0`, trigger the release workflow.
+GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.8`).
 
 ## Troubleshooting
 
