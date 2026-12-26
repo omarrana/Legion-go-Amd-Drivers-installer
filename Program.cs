@@ -526,8 +526,8 @@ namespace LegionGo2Installer
         readonly bool startPowerAtSignIn;
         NotifyIcon powerTray;
         ContextMenuStrip powerTrayMenu;
-        ToolStripMenuItem trayPowerStatus, trayStop, trayExit, trayAppUpdate, trayUsb4Protection;
-        bool inPowerTray, trayHintShown, trayExitRequested;
+        ToolStripMenuItem trayPowerStatus, trayStop, trayExit, trayExitOnly, trayAppUpdate, trayUsb4Protection;
+        bool inPowerTray, trayHintShown, trayExitRequested, trayExitWithoutRestore;
         FormWindowState powerWindowState = FormWindowState.Maximized;
 
 
@@ -1701,9 +1701,11 @@ namespace LegionGo2Installer
                 ? "Paused / stopped" : powerSession.LastObserved.ToString();
             trayPowerStatus.Text = "Power mode: " + state;
             powerTray.Text = "Legion Go Control Center | " + (configured ? state : usb4ProtectionEnabled ? "USB4 protection" : state);
-            trayStop.Enabled = configured && !busy;
-            trayExit.Enabled = !busy;
-            trayExit.Text = configured ? "Exit && restore" : "Exit";
+            trayStop.Enabled = configured && !busy && !trayExitRequested;
+            trayExit.Available = configured;
+            trayExit.Enabled = !busy && !trayExitRequested;
+            trayExitOnly.Enabled = !busy && !trayExitRequested;
+            trayExitOnly.Text = configured ? "Exit only (keep current mode)" : "Exit";
             trayUsb4Protection.Available = usb4ProtectionEnabled;
             trayUsb4Protection.Text = usb4ProtectionIssue == null ? "USB4 restart check: enabled" : "USB4 restart check: needs attention";
             trayAppUpdate.Available = appUpdate != null && appUpdate.Available;
@@ -1726,10 +1728,12 @@ namespace LegionGo2Installer
                     trayUsb4Protection.Click += async delegate { await OpenUsb4SettingsAsync(); };
                     trayStop = new ToolStripMenuItem("Stop && restore");
                     trayExit = new ToolStripMenuItem("Exit && restore");
-                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayAppUpdate, trayUsb4Protection, trayStop, trayExit });
+                    trayExitOnly = new ToolStripMenuItem("Exit only (keep current mode)");
+                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayAppUpdate, trayUsb4Protection, trayStop, trayExit, trayExitOnly });
                     open.Click += delegate { RestoreFromPowerTray(); };
                     trayStop.Click += async delegate { RestoreFromPowerTray(); await StopPowerAsync(); };
-                    trayExit.Click += delegate { RestoreFromPowerTray(); trayExitRequested = true; Close(); };
+                    trayExit.Click += delegate { RequestTrayExit(false); };
+                    trayExitOnly.Click += delegate { RequestTrayExit(true); };
                     powerTray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, ContextMenuStrip = powerTrayMenu };
                     powerTray.DoubleClick += delegate { RestoreFromPowerTray(); };
                     powerTray.BalloonTipClicked += async delegate
@@ -1748,6 +1752,20 @@ namespace LegionGo2Installer
                 AppendLog("Could not open the system tray: " + ex.Message, UI.Warn);
                 return false;
             }
+        }
+
+        void RequestTrayExit(bool keepCurrentMode)
+        {
+            if (trayExitRequested || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy) return;
+            trayExitRequested = true;
+            trayExitWithoutRestore = keepCurrentMode;
+            RestoreFromPowerTray();
+            Close();
+        }
+
+        internal static bool ShouldSkipPowerRestore(CloseReason reason, bool exitRequested, bool keepCurrentMode)
+        {
+            return reason == CloseReason.UserClosing && exitRequested && keepCurrentMode;
         }
 
         internal static bool ShouldKeepPowerInTray(CloseReason reason, bool configured, bool exitRequested, bool otherBusy)
@@ -1912,7 +1930,7 @@ namespace LegionGo2Installer
                 !btnPowerEnable.Enabled) return;
             if (!startup && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
                 + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every second and switches as soon as one is detected, returns after 12 seconds without a game to the desktop preset for the current power source (battery or plugged in), responds to power-source changes while on the desktop, "
-                + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit. "
+                + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit and restore the original mode, or Exit only to keep the current mode. "
                 + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
@@ -2198,24 +2216,37 @@ namespace LegionGo2Installer
                 }
                 if (powerBusy || powerStartupBusy)
                 {
-                    trayExitRequested = false;
+                    trayExitRequested = trayExitWithoutRestore = false;
                     e.Cancel = true;
                     MessageBox.Show(this, "Please wait for the thermal-mode check to finish.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 if (running || downloadingApp || displayFixBusy)
                 {
-                    trayExitRequested = false;
+                    trayExitRequested = trayExitWithoutRestore = false;
                     e.Cancel = true;
                     MessageBox.Show(this, displayFixBusy ? "Please wait for the eGPU or USB4 operation to finish." : downloadingApp ? "Please wait for the app download to finish." : "An operation is still running. Press Cancel first if you really want to stop it.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (ShouldSkipPowerRestore(e.CloseReason, trayExitRequested, trayExitWithoutRestore))
+                {
+                    // This is an explicit user choice, never the default close path.
+                    // Busy operations were rejected above; no hardware tick can race this.
+                    powerTimer.Stop();
+                    powerSession = null;
+                    AppendLog("Exit only selected: keeping the current Lenovo power mode.", UI.Muted);
                     return;
                 }
                 if (powerSession != null)
                 {
                     e.Cancel = true;
                     if (await StopPowerAsync()) Close();
-                    else trayExitRequested = false;
+                    else
+                    {
+                        trayExitRequested = trayExitWithoutRestore = false;
+                        RefreshPowerTray();
+                    }
                 }
             };
             FormClosed += delegate { DisposePowerTray(); if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } StopUsb4UpdateWatch(); ClearUsb4ShutdownReason(); CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };

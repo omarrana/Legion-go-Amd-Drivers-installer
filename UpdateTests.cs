@@ -551,7 +551,13 @@ namespace LegionGo2Installer
             Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, true, true, false), "Explicit quit must restore and exit.");
             Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.UserClosing, true, false, true), "Do not hide another elevated operation.");
             Assert(!MainForm.ShouldKeepPowerInTray(CloseReason.WindowsShutDown, true, false, false), "Shutdown must not be intercepted for tray.");
-            Console.WriteLine("Power startup: protected location, ACL policies, sign-in task definition and close-to-tray routing tests passed (in-memory).");
+            Assert(MainForm.ShouldSkipPowerRestore(CloseReason.UserClosing, true, true),
+                "Explicit Exit only skips firmware restoration.");
+            Assert(!MainForm.ShouldSkipPowerRestore(CloseReason.UserClosing, true, false) &&
+                !MainForm.ShouldSkipPowerRestore(CloseReason.UserClosing, false, true) &&
+                !MainForm.ShouldSkipPowerRestore(CloseReason.ApplicationExitCall, true, true),
+                "Ordinary close, Exit & restore and application exits cannot silently bypass restoration.");
+            Console.WriteLine("Power startup: protected location, ACL policies, sign-in task definition, close-to-tray routing and explicit Exit only tests passed (in-memory).");
             // Read-only smoke test of Windows' Task Scheduler connection; no actual logon task is created in CI.
             var result = PowerStartupManager.ReadState();
             Console.WriteLine("Task Scheduler COM query succeeded; sign-in task present: " + result.Present);
