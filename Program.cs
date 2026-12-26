@@ -487,7 +487,11 @@ namespace LegionGo2Installer
         TextBox txtPath;
         Button btnBrowse, btnReleases, btnRun, btnCancel, btnLog, btnDonate;
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
-        Button btnDisplayFixAuto, btnDisplayFixDisable, btnUsb4Enable, btnUsb4Restore;
+        Button btnDisplayFixAuto, btnDisplayFixDisable, btnUsb4Enable, btnUsb4Restore, btnUsb4Recovery;
+        CheckBox chkUsb4Protection;
+        Timer usb4ProtectionTimer;
+        bool usb4ProtectionEnabled, settingUsb4Protection, usb4NotificationOpen;
+        string usb4ReadError, usb4ProtectionIssue;
         Label lblUsb4State, lblUsb4Result;
         Card amdFixCard, usb4FixCard, nvidiaFixCard;
         Button btnAmdUsbTab, btnNvidiaTab, btnNvidiaScan, btnNvidiaApply, btnNvidiaRestore;
@@ -510,7 +514,7 @@ namespace LegionGo2Installer
         readonly bool startPowerAtSignIn;
         NotifyIcon powerTray;
         ContextMenuStrip powerTrayMenu;
-        ToolStripMenuItem trayPowerStatus, trayStop, trayExit, trayAppUpdate;
+        ToolStripMenuItem trayPowerStatus, trayStop, trayExit, trayAppUpdate, trayUsb4Protection;
         bool inPowerTray, trayHintShown, trayExitRequested;
         FormWindowState powerWindowState = FormWindowState.Maximized;
 
@@ -739,12 +743,14 @@ namespace LegionGo2Installer
             lblDisplayFixResult = dashboard.Label(helper, "Experimental workaround; tested prototype on Go 2 + RX 9070 XT. No game injection.", 24, 245, 1088, 43, 19, UI.Muted, false);
 
             Card usb4 = usb4FixCard = dashboard.Box(displayFix, 0, 406, 1136, 248);
-            dashboard.Label(usb4, "USB4 Windows boot fix", 24, 10, 1088, 39, 29, UI.Fg, true);
-            lblUsb4State = dashboard.Label(usb4, "Status: checking Windows drivers", 24, 53, 1088, 36, 22, UI.Accent2, true);
-            dashboard.Label(usb4, "For Windows on an external USB4 SSD. Backs up six driver startup values before changing them. Experimental: have recovery media. Restart required after changes.", 24, 92, 1088, 58, 21, UI.Muted, false);
-            btnUsb4Enable = dashboard.Button(usb4, "Enable USB4 boot fix", 24, 154, 538, 54, 22, true);
-            btnUsb4Restore = dashboard.Button(usb4, "Disable and restore", 574, 154, 538, 54, 22, false);
-            lblUsb4Result = dashboard.Label(usb4, "Applies to this running Windows installation only.", 24, 212, 1088, 26, 19, UI.Muted, false);
+            dashboard.Label(usb4, "USB4 Windows boot fix", 24, 8, 1088, 36, 29, UI.Fg, true);
+            lblUsb4State = dashboard.Label(usb4, "Status: checking Windows drivers", 24, 48, 1088, 35, 22, UI.Accent2, true);
+            btnUsb4Enable = dashboard.Button(usb4, "Enable USB4 boot fix", 24, 88, 538, 48, 22, true);
+            btnUsb4Restore = dashboard.Button(usb4, "Disable and restore", 574, 88, 538, 48, 22, false);
+            chkUsb4Protection = new CheckBox { Text = "USB4 Boot Protection (watch while app runs)", ForeColor = UI.Fg, AutoSize = false };
+            dashboard.Put(usb4, chkUsb4Protection, 24, 142, 752, 40, 21, true);
+            btnUsb4Recovery = dashboard.Button(usb4, "Recovery guide", 794, 142, 318, 40, 21, false);
+            lblUsb4Result = dashboard.Label(usb4, "Experimental boot workaround. Back up your data and have recovery media. Updates can reset the patch even during reboot.", 24, 188, 1088, 52, 19, UI.Muted, false);
 
             nvidiaFixCard = dashboard.Box(displayFix, 0, 92, 1136, 562);
             dashboard.Label(nvidiaFixCard, "NVIDIA eGPU Code 43 registry fix", 24, 12, 1088, 47, 29, UI.Fg, true);
@@ -884,8 +890,11 @@ namespace LegionGo2Installer
             btnDisplayFixAuto.BackColor = btnDisplayFixAuto.Enabled ? UI.Accent : UI.CardBorder;
             btnDisplayFixDisable.BackColor = btnDisplayFixDisable.Enabled ? UI.Btn2 : UI.CardBorder;
             bool usb4Known = usb4State != null;
-            btnUsb4Enable.Enabled = available && usb4Known && !usb4State.Configured && !usb4State.HasBackup;
+            btnUsb4Enable.Text = usb4Known && usb4State.HasBackup && !usb4State.Configured ? "Repair USB4 patch" : "Enable USB4 boot fix";
+            btnUsb4Enable.Enabled = available && usb4Known && !usb4State.Configured && (!usb4State.HasBackup || usb4State.CanRepair);
             btnUsb4Restore.Enabled = available && usb4Known && usb4State.HasBackup;
+            chkUsb4Protection.Enabled = available && (usb4ProtectionEnabled || Usb4BootFixManager.CanWatch(usb4State));
+            btnUsb4Recovery.Enabled = available;
             btnUsb4Enable.BackColor = btnUsb4Enable.Enabled ? UI.Accent : UI.CardBorder;
             btnUsb4Restore.BackColor = btnUsb4Restore.Enabled ? UI.Btn2 : UI.CardBorder;
             var adapter = cmbNvidiaAdapter.SelectedItem as NvidiaCode43Manager.Adapter;
@@ -997,10 +1006,11 @@ namespace LegionGo2Installer
 
         void PromptRestart(string change)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || !Usb4CanRequestRestart()) return;
             if (MessageBox.Show(this, "Windows must restart to apply the " + change + ". Save any open work first.\n\nRestart now?",
                 "Restart required", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (!Usb4CanRequestRestart()) return;
             try
             {
                 Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0")
@@ -1054,17 +1064,169 @@ namespace LegionGo2Installer
             try
             {
                 usb4State = Usb4BootFixManager.ReadState();
+                usb4ReadError = null;
                 lblUsb4State.Text = usb4State.Configured
                     ? (usb4State.HasBackup ? "Configured: 6/6 drivers set to Boot (backup saved)" : "Already configured: 6/6 drivers set to Boot (no saved backup)")
-                    : (usb4State.HasBackup ? "Partial configuration: restore saved settings first" :
+                    : (usb4State.HasBackup ? "Patch not intact: " + usb4State.BootCount + "/6, " +
+                        (usb4State.CanRepair ? "repair available (original backup kept)" : "repair blocked; review driver settings") :
                         "Not configured: " + usb4State.BootCount + "/6 drivers set to Boot");
                 lblUsb4State.ForeColor = usb4State.Configured ? UI.Good : usb4State.HasBackup ? UI.Warn : UI.Muted;
             }
             catch (Exception ex)
             {
                 usb4State = null;
+                usb4ReadError = ex.Message;
                 lblUsb4State.Text = "Unavailable: " + ex.Message;
                 lblUsb4State.ForeColor = UI.Warn;
+            }
+        }
+
+        bool HasBackgroundMonitor { get { return powerSession != null || usb4ProtectionEnabled; } }
+
+        void SetUsb4Protection(bool enabled)
+        {
+            Usb4BootFixManager.SaveProtectionEnabled(enabled);
+            usb4ProtectionEnabled = enabled;
+            settingUsb4Protection = true;
+            try { chkUsb4Protection.Checked = enabled; }
+            finally { settingUsb4Protection = false; }
+            usb4ProtectionIssue = null;
+            if (enabled)
+            {
+                usb4ProtectionTimer.Start();
+                EnsurePowerTray();
+            }
+            else usb4ProtectionTimer.Stop();
+            UpdateDisplayFixControls();
+            RefreshPowerTray();
+        }
+
+        void LoadUsb4Protection()
+        {
+            try
+            {
+                if (!Usb4BootFixManager.ReadProtectionEnabled()) return;
+                usb4ProtectionEnabled = true;
+                settingUsb4Protection = true;
+                try { chkUsb4Protection.Checked = true; }
+                finally { settingUsb4Protection = false; }
+                usb4ProtectionTimer.Start();
+                EnsurePowerTray();
+                CheckUsb4Protection();
+            }
+            catch (Exception ex) { AppendLog("USB4 protection startup: " + ex.Message, UI.Warn); }
+        }
+
+        void ChangeUsb4Protection()
+        {
+            if (settingUsb4Protection) return;
+            bool requested = chkUsb4Protection.Checked;
+            RefreshUsb4State();
+            if (requested && (!Usb4BootFixManager.CanWatch(usb4State) ||
+                MessageBox.Show(this, "Watch the six USB4 boot settings every five seconds while Control Center is running?\n\n"
+                    + "If a reset is detected, you will be warned and can review and repair the patch. No automatic registry writes or restarts are made. "
+                    + "Closing or minimizing the app keeps it in the tray. Exit from the tray to stop. Windows Update can still change settings during reboot; keep recovery media available.",
+                    "USB4 Boot Protection", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes))
+                requested = false;
+            try
+            {
+                SetUsb4Protection(requested);
+                AppendLog(requested ? "USB4 Boot Protection enabled (read-only checks every five seconds)." :
+                    "USB4 Boot Protection disabled.", UI.Muted);
+                if (requested) CheckUsb4Protection();
+            }
+            catch (Exception ex)
+            {
+                settingUsb4Protection = true;
+                try { chkUsb4Protection.Checked = usb4ProtectionEnabled; }
+                finally { settingUsb4Protection = false; }
+                MessageBox.Show(this, "Could not save USB4 protection preference: " + ex.Message, Text,
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            UpdateDisplayFixControls();
+        }
+
+        async Task OpenUsb4SettingsAsync()
+        {
+            RestoreFromPowerTray();
+            SelectPage(3);
+            await OpenNvidiaViewAsync(false);
+        }
+
+        void CheckUsb4Protection()
+        {
+            // Local registry reads are quick. Never write boot values in a timer,
+            // race a repair/restore, or interrupt driver installation.
+            if (!usb4ProtectionEnabled || usb4NotificationOpen || settingUsb4Protection || displayFixBusy || running || downloadingApp || IsDisposed) return;
+            RefreshUsb4State();
+            UpdateDisplayFixControls();
+            string issue = Usb4BootFixManager.ProtectionIssue(usb4State, usb4ReadError);
+            bool notify = Usb4BootFixManager.ShouldNotify(usb4ProtectionIssue, issue);
+            usb4ProtectionIssue = issue;
+            RefreshPowerTray();
+            if (!notify) return;
+            AppendLog("USB4 Boot Protection: " + issue, UI.Warn);
+            if (Visible && !inPowerTray && Form.ActiveForm == this && WindowState != FormWindowState.Minimized)
+            {
+                usb4NotificationOpen = true;
+                try
+                {
+                    if (MessageBox.Show(this, issue + "\n\nDo not rely on USB4 to boot until reviewed. Open USB4 settings?",
+                    "USB4 Boot Protection", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button1) == DialogResult.Yes)
+                {
+                    // Show the existing card only; the user must explicitly repair.
+                    SelectPage(3);
+                    nvidiaView = false;
+                    nvidiaFixCard.Visible = false;
+                    amdFixCard.Visible = usb4FixCard.Visible = true;
+                    UpdateDisplayFixControls();
+                    }
+                }
+                finally { usb4NotificationOpen = false; }
+            }
+            else if (EnsurePowerTray())
+                ShowTrayNotification("USB4 boot patch needs attention", "Review the USB4 settings before restarting Windows. Click to open Control Center.", ToolTipIcon.Warning);
+        }
+
+        bool Usb4CanRequestRestart()
+        {
+            if (!usb4ProtectionEnabled) return true;
+            RefreshUsb4State();
+            UpdateDisplayFixControls();
+            string issue = Usb4BootFixManager.ProtectionIssue(usb4State, usb4ReadError);
+            usb4ProtectionIssue = issue;
+            RefreshPowerTray();
+            if (issue == null) return true;
+            AppendLog("USB4 Boot Protection: app restart request cancelled. " + issue, UI.Warn);
+            MessageBox.Show(this, issue + "\n\nControl Center will not request a Windows restart while the patch cannot be verified. "
+                + "Review USB4 settings or recovery options first. This cannot block Windows Update or guarantee next-boot configuration.",
+                "USB4 Boot Protection", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        const string Usb4RecoveryGuide = "USB4 WINDOWS BOOT RECOVERY\r\n\r\n"
+            + "1. Back up your data, keep the BitLocker recovery key (if enabled), recovery media, and original USB4 .reg backup separate from the external SSD.\r\n"
+            + "2. If USB4 boot fails after an update, turn off the device. If supported by the enclosure, try booting the SAME Windows SSD via a USB 3.x-only data cable/port or adapter. Otherwise, reinstall the SSD internally only if you can do so safely.\r\n"
+            + "3. Once the same Windows installation starts, open eGPU fix > USB4 Windows boot fix. Use Repair USB4 patch if an original app backup exists; otherwise review Enable USB4 boot fix and save the original settings. Verify 6/6 drivers and follow the restart prompt.\r\n"
+            + "4. If the SSD still cannot boot, use Windows recovery media to back up data and consider uninstalling the recent update or getting help with offline repair of the correct SYSTEM hive. Never import the original .reg backup into a different Windows installation; restoring original values can break USB4 boot.\r\n"
+            + "5. Protection checks run only while Control Center is running. Windows updates can reset boot values after shutdown, before the app can start. Do not disable updates, lock registry permissions, or assume this is a guaranteed permanent fix.\r\n\r\n"
+            + "Microsoft Windows boot troubleshooting: https://learn.microsoft.com/troubleshoot/windows-client/performance/windows-boot-issues-troubleshooting\r\n"
+            + "Project: https://github.com/omarrana/Legion-go-Amd-Drivers-installer";
+
+        void SaveUsb4RecoveryGuide()
+        {
+            if (MessageBox.Show(this, Usb4RecoveryGuide + "\n\nSave a copy for access if this Windows installation cannot boot?",
+                "USB4 recovery guide", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+            using (var dialog = new SaveFileDialog { Title = "Save guide to a separate accessible drive",
+                Filter = "Text file (*.txt)|*.txt", DefaultExt = "txt", AddExtension = true,
+                FileName = "LegionGo-USB4-Recovery.txt" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try { File.WriteAllText(dialog.FileName, Usb4RecoveryGuide, Encoding.UTF8); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
         }
 
@@ -1072,7 +1234,12 @@ namespace LegionGo2Installer
         {
             if (displayFixBusy || running || downloadingApp || usb4State == null ||
                 (enable ? !btnUsb4Enable.Enabled : !btnUsb4Restore.Enabled)) return;
-            string prompt = enable
+            bool repair = enable && usb4State.HasBackup;
+            string prompt = repair
+                ? "Repair the USB4 boot patch for this running Windows installation?\n\n"
+                  + "The six existing driver Start values will be verified and reset to Boot where necessary. The original backup will not be replaced. "
+                  + "This is a boot-critical workaround; have recovery media and your BitLocker recovery key (if enabled) available. Proceed only after reviewing the changed configuration."
+                : enable
                 ? "Configure USB4 boot for this running Windows installation?\n\n"
                   + "Six existing USB/USB4 driver Start values will be set to Boot. This is a community workaround, not a guaranteed Windows boot fix. "
                   + "Boot settings are sensitive and Windows may fail to start. Back up your data, have Windows recovery media and your BitLocker recovery key (if enabled). "
@@ -1084,7 +1251,7 @@ namespace LegionGo2Installer
                 MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
             string recoveryPath = null;
-            if (enable)
+            if (enable && !repair)
             {
                 using (var dialog = new SaveFileDialog {
                     Title = "Save original USB4 boot settings to a separate accessible drive",
@@ -1110,17 +1277,36 @@ namespace LegionGo2Installer
             {
                 changed = await Task.Run(delegate
                 {
-                    return enable ? Usb4BootFixManager.Enable(recoveryPath) : Usb4BootFixManager.Restore(out preserved);
+                    return repair ? Usb4BootFixManager.Repair() :
+                        enable ? Usb4BootFixManager.Enable(recoveryPath) : Usb4BootFixManager.Restore(out preserved);
                 });
                 succeeded = true;
-                string result = enable
+                string result = repair
+                    ? (changed ? "USB4 boot patch repaired. Original backup retained. Restart required." : "All six values were already set to Boot; backup retained.")
+                    : enable
                     ? (changed ? "USB4 boot values configured. Restart required. Backup saved." : "All six values were already set to Boot.")
                     : (changed ? "USB4 values restored. Restart required." : "No boot value changes were needed.");
                 if (preserved > 0) result += " External edits preserved: " + preserved + ".";
                 lblUsb4Result.Text = result;
                 lblUsb4Result.ForeColor = UI.Good;
                 AppendLog(result, UI.Good);
-                if (enable && changed) AppendLog("USB4 recovery file: " + recoveryPath, UI.Muted);
+                if (enable && !repair && changed) AppendLog("USB4 recovery file: " + recoveryPath, UI.Muted);
+                if (!enable && usb4ProtectionEnabled)
+                {
+                    // Intentional restore is not a reset. Stop the optional watcher.
+                    try { SetUsb4Protection(false); }
+                    catch (Exception ex)
+                    {
+                        usb4ProtectionEnabled = false;
+                        usb4ProtectionTimer.Stop();
+                        settingUsb4Protection = true;
+                        try { chkUsb4Protection.Checked = false; }
+                        finally { settingUsb4Protection = false; }
+                        usb4ProtectionIssue = null;
+                        AppendLog("USB4 settings restored, but the protection preference could not be saved: " + ex.Message +
+                            ". Disable protection at the next launch.", UI.Warn);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1135,6 +1321,7 @@ namespace LegionGo2Installer
                 displayFixBusy = false;
                 UpdateUi();
             }
+            if (usb4ProtectionEnabled) CheckUsb4Protection();
             if (succeeded && changed) PromptRestart("USB4 boot settings");
         }
 
@@ -1316,12 +1503,15 @@ namespace LegionGo2Installer
             string state = !configured ? "Stopped" : powerSession.Paused || (!powerBusy && !powerTimer.Enabled)
                 ? "Paused / stopped" : powerSession.LastObserved.ToString();
             trayPowerStatus.Text = "Power mode: " + state;
-            powerTray.Text = "Legion Go Control Center | " + state;
+            powerTray.Text = "Legion Go Control Center | " + (configured ? state : usb4ProtectionEnabled ? "USB4 watch" : state);
             trayStop.Enabled = configured && !busy;
             trayExit.Enabled = !busy;
+            trayExit.Text = configured ? "Exit && restore" : "Exit";
+            trayUsb4Protection.Available = usb4ProtectionEnabled;
+            trayUsb4Protection.Text = usb4ProtectionIssue == null ? "USB4 boot watch: enabled" : "USB4 boot watch: needs attention";
             trayAppUpdate.Available = appUpdate != null && appUpdate.Available;
             if (trayAppUpdate.Available) trayAppUpdate.Text = "App update available (v" + appUpdate.Version.ToString(3) + ")";
-            if (!configured && !inPowerTray) powerTray.Visible = false;
+            if (!HasBackgroundMonitor && !inPowerTray) powerTray.Visible = false;
         }
 
         bool EnsurePowerTray()
@@ -1335,18 +1525,21 @@ namespace LegionGo2Installer
                     var open = new ToolStripMenuItem("Open Control Center");
                     trayAppUpdate = new ToolStripMenuItem("App update available") { Visible = false };
                     trayAppUpdate.Click += delegate { RestoreFromPowerTray(); SelectPage(1); };
+                    trayUsb4Protection = new ToolStripMenuItem("USB4 boot watch") { Visible = false };
+                    trayUsb4Protection.Click += async delegate { await OpenUsb4SettingsAsync(); };
                     trayStop = new ToolStripMenuItem("Stop && restore");
                     trayExit = new ToolStripMenuItem("Exit && restore");
-                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayAppUpdate, trayStop, trayExit });
+                    powerTrayMenu.Items.AddRange(new ToolStripItem[] { trayPowerStatus, new ToolStripSeparator(), open, trayAppUpdate, trayUsb4Protection, trayStop, trayExit });
                     open.Click += delegate { RestoreFromPowerTray(); };
                     trayStop.Click += async delegate { RestoreFromPowerTray(); await StopPowerAsync(); };
                     trayExit.Click += delegate { RestoreFromPowerTray(); trayExitRequested = true; Close(); };
                     powerTray = new NotifyIcon { Icon = Icon ?? SystemIcons.Application, ContextMenuStrip = powerTrayMenu };
                     powerTray.DoubleClick += delegate { RestoreFromPowerTray(); };
-                    powerTray.BalloonTipClicked += delegate
+                    powerTray.BalloonTipClicked += async delegate
                     {
                         RestoreFromPowerTray();
-                        if (appUpdate != null && appUpdate.Available) SelectPage(1);
+                        if (usb4ProtectionEnabled && usb4ProtectionIssue != null) await OpenUsb4SettingsAsync();
+                        else if (appUpdate != null && appUpdate.Available) SelectPage(1);
                     };
                 }
                 RefreshPowerTray();
@@ -1367,7 +1560,7 @@ namespace LegionGo2Installer
 
         bool HideToPowerTray()
         {
-            if (powerSession == null || !EnsurePowerTray()) return false;
+            if (!HasBackgroundMonitor || !EnsurePowerTray()) return false;
             if (WindowState != FormWindowState.Minimized) powerWindowState = WindowState;
             inPowerTray = true;
             Hide();
@@ -1375,7 +1568,7 @@ namespace LegionGo2Installer
             {
                 trayHintShown = true;
                 ShowTrayNotification("Control Center is running in the system tray",
-                    "Open Control Center or choose Exit & restore from the tray icon.", ToolTipIcon.Info);
+                    "Open Control Center or choose Exit from the tray icon to stop background monitoring.", ToolTipIcon.Info);
             }
             return true;
         }
@@ -1640,6 +1833,10 @@ namespace LegionGo2Installer
             btnDisplayFixDisable.Click += async delegate { await DisableDisplayFixAsync(); };
             btnUsb4Enable.Click += async delegate { await RunUsb4FixAsync(true); };
             btnUsb4Restore.Click += async delegate { await RunUsb4FixAsync(false); };
+            btnUsb4Recovery.Click += delegate { SaveUsb4RecoveryGuide(); };
+            chkUsb4Protection.CheckedChanged += delegate { ChangeUsb4Protection(); };
+            usb4ProtectionTimer = new Timer { Interval = Usb4BootFixManager.ProtectionIntervalMs };
+            usb4ProtectionTimer.Tick += delegate { CheckUsb4Protection(); };
             btnAmdUsbTab.Click += async delegate { await OpenNvidiaViewAsync(false); };
             btnNvidiaTab.Click += async delegate { await OpenNvidiaViewAsync(true); };
             btnNvidiaScan.Click += async delegate { await ScanNvidiaAsync(); };
@@ -1673,7 +1870,7 @@ namespace LegionGo2Installer
             Resize += delegate
             {
                 if (WindowState != FormWindowState.Minimized) powerWindowState = WindowState;
-                else if (!inPowerTray && powerSession != null && !running && !downloadingApp && !displayFixBusy && !powerStartupBusy && !trayExitRequested)
+                else if (!inPowerTray && HasBackgroundMonitor && !running && !downloadingApp && !displayFixBusy && !powerStartupBusy && !trayExitRequested)
                     HideToPowerTray();
             };
             powerTimer = new Timer { Interval = GamePowerPolicy.PollIntervalMs };
@@ -1730,6 +1927,7 @@ namespace LegionGo2Installer
             Shown += async delegate
             {
                 FitWindowToScreen();
+                LoadUsb4Protection();
                 await ReadPowerStartupAsync();
                 if (IsDisposed) return;
                 if (startPowerAtSignIn)
@@ -1775,16 +1973,17 @@ namespace LegionGo2Installer
                 if (e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing)
                 {
                     powerTimer.Stop();
+                    usb4ProtectionTimer.Stop();
                     return;
                 }
-                if (ShouldKeepPowerInTray(e.CloseReason, powerSession != null, trayExitRequested,
+                if (ShouldKeepPowerInTray(e.CloseReason, HasBackgroundMonitor, trayExitRequested || PendingAppRestart != null,
                     running || downloadingApp || displayFixBusy || powerStartupBusy))
                 {
                     e.Cancel = true;
                     if (HideToPowerTray()) return;
                     // If the tray cannot be created, stay visible instead of disappearing.
                     RestoreFromPowerTray();
-                    MessageBox.Show(this, "The system tray is unavailable. Use Stop & restore to stop monitoring first.",
+                    MessageBox.Show(this, "The system tray is unavailable. Stop power monitoring or uncheck USB4 Boot Protection before closing.",
                         Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
@@ -1810,7 +2009,7 @@ namespace LegionGo2Installer
                     else trayExitRequested = false;
                 }
             };
-            FormClosed += delegate { DisposePowerTray(); if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
+            FormClosed += delegate { DisposePowerTray(); if (powerTimer != null) { powerTimer.Stop(); powerTimer.Dispose(); } if (usb4ProtectionTimer != null) { usb4ProtectionTimer.Stop(); usb4ProtectionTimer.Dispose(); } CleanupTemp(); if (detailTips != null) detailTips.Dispose(); };
         }
 
         protected override void OnLoad(EventArgs e)

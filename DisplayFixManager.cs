@@ -340,6 +340,8 @@ namespace LegionGo2Installer
     {
         private const string BackupPath = @"SOFTWARE\LegionGoAMDDriverToolkit\Usb4BootFix";
         private const string BackupValue = "OriginalStartValues";
+        private const string ProtectionPath = @"Software\LegionGoAMDDriverToolkit\Usb4BootProtection";
+        internal const int ProtectionIntervalMs = 5000;
         internal static readonly string[] Drivers = {
             "UASPStor", "Usb4DeviceRouter", "Usb4HostRouter", "USBHUB3", "USBXHCI", "WpdUpFltr"
         };
@@ -350,6 +352,45 @@ namespace LegionGo2Installer
             internal bool HasBackup;
             internal int BootCount;
             internal string ControlSet;
+            internal bool CanRepair;
+            internal string[] NonBootDrivers;
+        }
+
+        internal static bool ReadProtectionEnabled()
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(ProtectionPath))
+            {
+                object raw = k == null ? null : k.GetValue("Enabled");
+                return raw is int && (int)raw == 1;
+            }
+        }
+
+        internal static void SaveProtectionEnabled(bool enabled)
+        {
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(ProtectionPath))
+                k.SetValue("Enabled", enabled ? 1 : 0, RegistryValueKind.DWord);
+        }
+
+        // A read-only watcher never changes boot values or guesses a backup.
+        internal static bool CanWatch(State state)
+        {
+            return state != null && (state.Configured || state.HasBackup);
+        }
+
+        internal static string ProtectionIssue(State state, string error)
+        {
+            if (state == null) return "USB4 configuration cannot be verified: " + (error ?? "Unknown state.");
+            if (state.Configured) return null;
+            return "USB4 boot patch is not intact (" + state.BootCount + "/" + Drivers.Length +
+                " drivers set to Boot). Changed: " + string.Join(", ", state.NonBootDrivers ?? new string[0]) +
+                ". " + (state.CanRepair ? "Review and repair before restart." :
+                state.HasBackup ? "Repair blocked; review the driver configuration and recovery guide." :
+                "No saved backup; review Enable USB4 boot fix and save a backup before applying.");
+        }
+
+        internal static bool ShouldNotify(string previous, string current)
+        {
+            return !string.IsNullOrEmpty(current) && !string.Equals(previous, current, StringComparison.Ordinal);
         }
 
         private sealed class Snapshot
@@ -453,15 +494,18 @@ namespace LegionGo2Installer
             if (saved != null && saved.ControlSet != set)
                 throw new InvalidOperationException("The saved USB4 backup refers to a different control set. Use the saved recovery file with expert help.");
             Snapshot live = Capture(set);
-            int count = 0;
-            foreach (int start in live.Starts)
+            var nonBoot = new List<string>();
+            bool disabled = false;
+            for (int i = 0; i < live.Starts.Length; i++)
             {
-                if (start == 4 && saved == null)
-                    throw new InvalidOperationException("A USB driver is explicitly disabled. No changes are allowed.");
-                if (start == 0) count++;
+                if (live.Starts[i] == 4) disabled = true;
+                if (live.Starts[i] != 0) nonBoot.Add(Drivers[i]);
             }
-            return new State { Configured = count == Drivers.Length, HasBackup = saved != null,
-                BootCount = count, ControlSet = set };
+            if (disabled && saved == null)
+                throw new InvalidOperationException("A USB driver is explicitly disabled. No changes are allowed.");
+            return new State { Configured = nonBoot.Count == 0, HasBackup = saved != null,
+                BootCount = Drivers.Length - nonBoot.Count, ControlSet = set, NonBootDrivers = nonBoot.ToArray(),
+                CanRepair = saved != null && nonBoot.Count > 0 && !disabled };
         }
 
         private static void SaveBackup(Snapshot snapshot, string recoveryFile)
@@ -549,6 +593,34 @@ namespace LegionGo2Installer
             SaveBackup(before, recoveryFile);
             if (CurrentControlSet() != set) throw new InvalidOperationException("The control set changed. The backup was retained; no drivers were changed.");
             return ApplyChanges(before.Starts, new int[Drivers.Length], i => ReadDriver(set, i),
+                (i, old, target) => WriteDriver(set, i, old, target));
+        }
+
+        // A repair is explicit, never a timer action. A valid original backup
+        // for the active/default control set is required; leave it unchanged.
+        internal static int[] RepairTargets(int[] live, int[] saved, bool sameControlSet)
+        {
+            if (!sameControlSet || saved == null || saved.Length != Drivers.Length ||
+                live == null || live.Length != Drivers.Length || saved.Any(v => v < 0 || v > 3))
+                throw new InvalidOperationException("No valid original backup for this control set. No repair was attempted.");
+            if (live.Any(v => v < 0 || v > 3))
+                throw new InvalidOperationException("A USB driver is disabled or unexpected. No repair was attempted.");
+            return new int[Drivers.Length];
+        }
+
+        internal static bool Repair()
+        {
+            string set = CurrentControlSet();
+            Snapshot saved = ReadBackup();
+            Snapshot live = Capture(set);
+            int[] targets = RepairTargets(live.Starts, saved == null ? null : saved.Starts,
+                saved != null && saved.ControlSet == set);
+            if (CurrentControlSet() != set)
+                throw new InvalidOperationException("The control set changed. No repair was attempted.");
+            Snapshot stillSaved = ReadBackup();
+            if (stillSaved == null || !string.Equals(Encode(stillSaved), Encode(saved), StringComparison.Ordinal))
+                throw new InvalidOperationException("The original backup changed. No repair was attempted.");
+            return ApplyChanges(live.Starts, targets, i => ReadDriver(set, i),
                 (i, old, target) => WriteDriver(set, i, old, target));
         }
 

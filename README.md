@@ -13,6 +13,10 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
+## What's new in v1.0.11
+
+- **USB4 Boot Protection (opt-in):** monitor the six USB4 boot settings every five seconds while Control Center is running, including in the system tray. Warn if the patch is reset or cannot be verified; a separate, explicit **Repair USB4 patch** action preserves the original backup. The app checks again before requesting a Windows restart. Export a recovery guide for offline access. No automatic boot-registry writes, new services or startup tasks, and no Windows Update restrictions.
+
 ## What's new in v1.0.10
 
 - **Automatic Power Mode reliability:** skip processes with missing or inaccessible executable-module information instead of pausing on a null reference. Unexpected failures still pause safely and the Activity log identifies the failing operation and exception.
@@ -130,6 +134,18 @@ In **eGPU fix**, the **USB4 Windows boot fix** card is separate from the AMD ful
 3. Restart when ready. The status shows the registry configuration, not whether external boot will succeed.
 4. To revert, first boot the *same* Windows installation from an internal slot, without reliance on USB4 storage. Then choose **Disable and restore**. The app restores only its backed-up values, preserves unrelated edits and prompts for a restart if values change. If the fix was already set manually without an app backup, restore is unavailable rather than guessing defaults.
 
+### USB4 Boot Protection (optional)
+
+After enabling the patch, check **USB4 Boot Protection (watch while app runs)**. It can also watch an already configured manual patch, but cannot repair without a valid original app backup. This remembers the preference for your Windows user and checks the six Start values every five seconds while the app runs. Closing/minimizing keeps it in the system tray even without Automatic Power Mode. Exit from the tray to stop; no new startup task is installed. If you already start the Control Center with Windows via Automatic Power Mode, the watcher resumes when the app launches.
+
+If any value is reset or cannot be read, the Activity log and tray item identify the problem, with a warning once per distinct condition (Windows notifications may be suppressed by Focus Assist). Open the USB4 card and select **Repair USB4 patch** to explicitly confirm reapplying the allow-listed Boot values without replacing the original backup. A valid backup for the same active/default control set and existing non-disabled drivers is required. If no backup exists, use Enable and save the currently observed original values first. Restore disables the optional watcher.
+
+Control Center rechecks before its own restart prompts and refuses to request a restart if the watched patch is not intact. **It cannot stop Windows Update or guarantee the next boot.** The update can reset values after the last check or during reboot, before user applications or startup tasks run. Do not lock registry permissions or disable updates.
+
+### If Windows fails to boot
+
+Use **Recovery guide** in the USB4 card to save a text copy on a separate accessible device. If USB4 fails after an update, shut down and try the same SSD using a USB 3.x-only connection if your enclosure supports that fallback, or put it back in an internal slot if safe. Once the same Windows installation boots, repair the patch. If neither works, use Windows recovery media, keep your BitLocker recovery key and data backup available, and consult [Microsoft's Windows boot troubleshooting guidance](https://learn.microsoft.com/troubleshoot/windows-client/performance/windows-boot-issues-troubleshooting). Offline registry repair is not automated; only the correct installation's SYSTEM hive should be modified with appropriate assistance.
+
 If an operation fails, the app attempts rollback and retains its saved recovery data. Do not restart after an incomplete rollback until the configuration is reviewed. The recovery file contains the exact original registry values for the same installation/control set; it must not be imported into a different Windows installation or recovery environment without correctly targeting the original SYSTEM hive. Seek assistance if Windows cannot boot.
 
 Credit: the supplied registry workaround references [Fourtii, rahlquist, nando4 and AMZMA, eGPU.io external USB4 Windows boot guide](https://egpu.io/forums/expresscard-mpcie-m-2-adapters/guide-how-to-boot-win11-from-an-external-usb4-drive/). The implementation integrates the six settings from that supplied file with backup and restore logic; real-device USB4 boot testing is still needed.
@@ -184,7 +200,7 @@ Run:
 
 `Build-And-Start-GUI.cmd`
 
-GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.10`).
+GitHub Actions automatically builds and tests the application and compiles the Windows setup with Inno Setup 6. Versioned release tags, such as `v1.0.0`, trigger the release workflow, which publishes both executables and the license. To build Setup locally, first compile the portable application and then open `LegionGoSetup.iss` in Inno Setup 6.4 or newer (or use ISCC with `/DAppVersion=1.0.11`).
 
 ## Troubleshooting
 

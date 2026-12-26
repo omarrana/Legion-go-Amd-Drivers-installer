@@ -52,9 +52,10 @@ namespace LegionGo2Installer
                     new Rectangle(24, 185, 538, 54), new Rectangle(574, 185, 538, 54),
                     new Rectangle(24, 245, 1088, 43) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 300), scale), scale);
-                AssertSeparated(new[] { new Rectangle(24, 10, 1088, 39), new Rectangle(24, 53, 1088, 36),
-                    new Rectangle(24, 92, 1088, 58), new Rectangle(24, 154, 538, 54),
-                    new Rectangle(574, 154, 538, 54), new Rectangle(24, 212, 1088, 26) },
+                AssertSeparated(new[] { new Rectangle(24, 8, 1088, 36), new Rectangle(24, 48, 1088, 35),
+                    new Rectangle(24, 88, 538, 48), new Rectangle(574, 88, 538, 48),
+                    new Rectangle(24, 142, 752, 40), new Rectangle(794, 142, 318, 40),
+                    new Rectangle(24, 188, 1088, 52) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 248), scale), scale);
                 AssertSeparated(new[] { new Rectangle(0, 0, 540, 49), new Rectangle(588, 2, 258, 46),
                     new Rectangle(858, 2, 278, 46), new Rectangle(0, 49, 1136, 31),
@@ -246,7 +247,39 @@ namespace LegionGo2Installer
                 "Restore must preserve edits and values that were originally Boot.");
             Assert(!Usb4BootFixManager.ApplyChanges(boot, boot, i => boot[i],
                 delegate { throw new Exception("No-op must not write."); }), "Already configured must be a no-op.");
-            Console.WriteLine("USB4 boot allow-list, mixed values, no-op, preflight, rollback and restore tests passed (in-memory).");
+            // Simulate Windows resetting two drivers while the original backup remains.
+            live = new[] { 0, 3, 3, 0, 0, 0 };
+            int[] savedBackup = (int[])original.Clone();
+            int[] repair = Usb4BootFixManager.RepairTargets(live, savedBackup, true);
+            Assert(repair.SequenceEqual(boot), "Repair targets only the six known boot values.");
+            int[] resetSnapshot = (int[])live.Clone();
+            writesBefore = writes;
+            Assert(Usb4BootFixManager.ApplyChanges(resetSnapshot, repair, i => live[i], write), "Repair must reapply reset values.");
+            Assert(live.SequenceEqual(boot) && writes == writesBefore + 2 && savedBackup.SequenceEqual(original),
+                "Repair must preserve the backup and avoid unchanged writes.");
+            AssertThrows(() => Usb4BootFixManager.RepairTargets(live, null, true), "No original backup means no repair.");
+            AssertThrows(() => Usb4BootFixManager.RepairTargets(live, original, false), "Different control set must block repair.");
+            AssertThrows(() => Usb4BootFixManager.RepairTargets(new[] { 0, 4, 3, 0, 0, 0 }, original, true),
+                "Explicitly disabled driver must block repair.");
+            AssertThrows(() => Usb4BootFixManager.RepairTargets(live, new[] { 0, 0, 0, 0, 0, 4 }, true),
+                "Invalid original backup must block repair.");
+            var intact = new Usb4BootFixManager.State { Configured = true, HasBackup = true, BootCount = 6 };
+            var drift = new Usb4BootFixManager.State { HasBackup = true, CanRepair = true, BootCount = 4,
+                NonBootDrivers = new[] { "Usb4DeviceRouter", "Usb4HostRouter" } };
+            var manual = new Usb4BootFixManager.State { Configured = true, BootCount = 6 };
+            var unconfigured = new Usb4BootFixManager.State { BootCount = 0 };
+            Assert(Usb4BootFixManager.CanWatch(intact) && Usb4BootFixManager.CanWatch(drift) &&
+                Usb4BootFixManager.CanWatch(manual) && !Usb4BootFixManager.CanWatch(unconfigured) &&
+                !Usb4BootFixManager.CanWatch(null), "Watch only an existing configured patch or original backup.");
+            Assert(Usb4BootFixManager.ProtectionIssue(intact, null) == null, "Healthy patch produces no alert.");
+            string issue = Usb4BootFixManager.ProtectionIssue(drift, null);
+            Assert(issue.Contains("4/6") && issue.Contains("Usb4DeviceRouter") && issue.Contains("repair"), "Reset alert identifies drivers and repair path.");
+            Assert(Usb4BootFixManager.ProtectionIssue(null, "missing driver").Contains("missing driver"), "Unverified state must warn.");
+            Assert(Usb4BootFixManager.ShouldNotify(null, issue) && !Usb4BootFixManager.ShouldNotify(issue, issue) &&
+                !Usb4BootFixManager.ShouldNotify(issue, null) && Usb4BootFixManager.ShouldNotify(null, issue),
+                "Notify once per observed reset, and again if it recurs after recovery.");
+            Assert(Usb4BootFixManager.ProtectionIntervalMs == 5000, "Five-second read-only watch interval.");
+            Console.WriteLine("USB4 boot patch, explicit repair, backup preservation, read-only watch, notification deduplication and rollback tests passed (in-memory).");
         }
 
         static void TestNvidiaCode43()
