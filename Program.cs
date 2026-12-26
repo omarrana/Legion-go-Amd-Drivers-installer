@@ -510,8 +510,6 @@ namespace LegionGo2Installer
         bool nvidiaView;
         Button btnPowerEnable, btnPowerStop, btnPowerAdd, btnPowerRemove;
         ComboBox cmbPowerIdle, cmbPowerPluggedIn, cmbPowerGaming;
-        NumericUpDown wattsPowerIdle, wattsPowerPluggedIn, wattsPowerGaming;
-        Label lblWattsIdle, lblWattsPluggedIn, lblWattsGaming;
         CheckBox chkSteamGames;
         ListBox lstPowerGames;
         Label lblPowerStatus, lblPowerNote;
@@ -784,7 +782,7 @@ namespace LegionGo2Installer
 
             Panel power = pages[4];
             dashboard.Label(power, "Automatic Power Mode", 0, 0, 1136, 49, 37, UI.Fg, true);
-            dashboard.Label(power, "Choose Custom to set TDP for each profile. Eco = 12 W on battery.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            dashboard.Label(power, "Custom uses Lenovo's native profile. Adjust watts in Legion Space.", 0, 49, 1136, 31, 22, UI.Muted, false);
             Card auto = dashboard.Box(power, 0, 92, 1136, 256);
             dashboard.Label(auto, "Power profiles", 24, 9, 1088, 38, 29, UI.Fg, true);
             lblPowerStatus = dashboard.Label(auto, "Disabled. Enable automatic switching to start monitoring.", 24, 49, 1088, 47, 22, UI.Accent2, true);
@@ -801,27 +799,10 @@ namespace LegionGo2Installer
                 combo.Items.Add(LegionThermalMode.Balanced);
                 combo.Items.Add(LegionThermalMode.Performance);
                 combo.Items.Add(LegionThermalMode.Custom);
-                combo.FormattingEnabled = true;
-                combo.Format += delegate(object sender, ListControlConvertEventArgs e)
-                {
-                    if (e.ListItem is LegionThermalMode)
-                        e.Value = LegionPowerManager.ModeName((LegionThermalMode)e.ListItem);
-                };
             }
-            cmbPowerIdle.Items.Insert(1, LegionThermalMode.Eco);
-            int maxCustomWatts = LegionPowerManager.DeviceCustomWatts();
-            wattsPowerIdle = CreateWattsControl("Battery desktop custom watts", maxCustomWatts);
-            wattsPowerPluggedIn = CreateWattsControl("Plugged in desktop custom watts", maxCustomWatts);
-            wattsPowerGaming = CreateWattsControl("Gaming custom watts", maxCustomWatts);
-            dashboard.Put(auto, cmbPowerIdle, 24, 127, 234, 52, 23, true);
-            dashboard.Put(auto, cmbPowerPluggedIn, 392, 127, 234, 52, 23, true);
-            dashboard.Put(auto, cmbPowerGaming, 760, 127, 234, 52, 23, true);
-            dashboard.Put(auto, wattsPowerIdle, 266, 127, 80, 52, 23, true);
-            dashboard.Put(auto, wattsPowerPluggedIn, 634, 127, 80, 52, 23, true);
-            dashboard.Put(auto, wattsPowerGaming, 1002, 127, 80, 52, 23, true);
-            lblWattsIdle = dashboard.Label(auto, "W", 350, 127, 26, 52, 21, UI.Muted, true);
-            lblWattsPluggedIn = dashboard.Label(auto, "W", 718, 127, 26, 52, 21, UI.Muted, true);
-            lblWattsGaming = dashboard.Label(auto, "W", 1086, 127, 26, 52, 21, UI.Muted, true);
+            dashboard.Put(auto, cmbPowerIdle, 24, 127, 352, 52, 23, true);
+            dashboard.Put(auto, cmbPowerPluggedIn, 392, 127, 352, 52, 23, true);
+            dashboard.Put(auto, cmbPowerGaming, 760, 127, 352, 52, 23, true);
             btnPowerEnable = dashboard.Button(auto, "Enable automatic switching", 24, 188, 538, 54, 22, true);
             btnPowerStop = dashboard.Button(auto, "Stop && restore", 574, 188, 538, 54, 22, false);
             Card games = dashboard.Box(power, 0, 362, 1136, 292);
@@ -842,9 +823,6 @@ namespace LegionGo2Installer
             cmbPowerIdle.SelectedItem = powerSettings.Idle;
             cmbPowerPluggedIn.SelectedItem = powerSettings.PluggedIn;
             cmbPowerGaming.SelectedItem = powerSettings.Gaming;
-            wattsPowerIdle.Value = Math.Min(maxCustomWatts, powerSettings.IdleWatts);
-            wattsPowerPluggedIn.Value = Math.Min(maxCustomWatts, powerSettings.PluggedInWatts);
-            wattsPowerGaming.Value = Math.Min(maxCustomWatts, powerSettings.GamingWatts);
             chkSteamGames.Checked = powerSettings.DetectSteam;
             foreach (string gamePath in powerSettings.Games) lstPowerGames.Items.Add(gamePath);
 
@@ -902,9 +880,8 @@ namespace LegionGo2Installer
             detailTips.InitialDelay = 300;
             detailTips.ReshowDelay = 100;
             detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
-            detailTips.SetToolTip(cmbPowerIdle, "Eco sets SPL, SPPT and FPPT to 12 W. Custom lets you choose the same limit for all three.");
-            foreach (NumericUpDown field in new[] { wattsPowerIdle, wattsPowerPluggedIn, wattsPowerGaming })
-                detailTips.SetToolTip(field, "Sustained, slow and fast Lenovo APU power limits in watts. Not total device consumption.");
+            foreach (ComboBox combo in new[] { cmbPowerIdle, cmbPowerPluggedIn, cmbPowerGaming })
+                detailTips.SetToolTip(combo, "Custom selects Lenovo's native thermal mode. Configure actual wattage in Legion Space. Control Center does not set or enforce it.");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
                 lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result, lblNvidiaState, lblNvidiaId, lblNvidiaResult, lblPowerStatus, lblPowerNote })
             {
@@ -1660,18 +1637,6 @@ namespace LegionGo2Installer
             if (changed) PromptRestart("NVIDIA Code 43 registry change");
         }
 
-        static NumericUpDown CreateWattsControl(string name, int maximum)
-        {
-            return new NumericUpDown { AccessibleName = name, Minimum = 5, Maximum = maximum,
-                DecimalPlaces = 0, Increment = 1, Value = 12, TextAlign = HorizontalAlignment.Center,
-                AutoSize = false, BackColor = UI.Console, ForeColor = UI.Fg, BorderStyle = BorderStyle.FixedSingle };
-        }
-
-        static bool CustomSelected(ComboBox combo)
-        {
-            return combo.SelectedItem is LegionThermalMode && (LegionThermalMode)combo.SelectedItem == LegionThermalMode.Custom;
-        }
-
         void UpdatePowerControls()
         {
             if (btnPowerEnable == null) return;
@@ -1680,16 +1645,6 @@ namespace LegionGo2Installer
             btnPowerEnable.Enabled = config && (chkSteamGames.Checked || lstPowerGames.Items.Count != 0);
             btnPowerStop.Enabled = available && powerSession != null;
             cmbPowerIdle.Enabled = cmbPowerPluggedIn.Enabled = cmbPowerGaming.Enabled = chkSteamGames.Enabled = lstPowerGames.Enabled = config;
-            wattsPowerIdle.Enabled = config && CustomSelected(cmbPowerIdle);
-            wattsPowerPluggedIn.Enabled = config && CustomSelected(cmbPowerPluggedIn);
-            wattsPowerGaming.Enabled = config && CustomSelected(cmbPowerGaming);
-            // Disabled values belong to the saved Custom choice, not factory presets.
-            wattsPowerIdle.Visible = CustomSelected(cmbPowerIdle);
-            wattsPowerPluggedIn.Visible = CustomSelected(cmbPowerPluggedIn);
-            wattsPowerGaming.Visible = CustomSelected(cmbPowerGaming);
-            lblWattsIdle.Visible = CustomSelected(cmbPowerIdle);
-            lblWattsPluggedIn.Visible = CustomSelected(cmbPowerPluggedIn);
-            lblWattsGaming.Visible = CustomSelected(cmbPowerGaming);
             btnPowerAdd.Enabled = config;
             btnPowerRemove.Enabled = config && lstPowerGames.SelectedIndex >= 0;
             btnPowerEnable.BackColor = btnPowerEnable.Enabled ? UI.Accent : UI.CardBorder;
@@ -1701,20 +1656,9 @@ namespace LegionGo2Installer
 
         void SavePowerSettings()
         {
-            LegionThermalMode idle = (LegionThermalMode)cmbPowerIdle.SelectedItem;
-            LegionThermalMode ac = (LegionThermalMode)cmbPowerPluggedIn.SelectedItem;
-            LegionThermalMode gaming = (LegionThermalMode)cmbPowerGaming.SelectedItem;
-            int batteryWatts = (int)wattsPowerIdle.Value, acWatts = (int)wattsPowerPluggedIn.Value,
-                gamingWatts = (int)wattsPowerGaming.Value;
-            if (idle != powerSettings.Idle || ac != powerSettings.PluggedIn || gaming != powerSettings.Gaming ||
-                batteryWatts != powerSettings.IdleWatts || acWatts != powerSettings.PluggedInWatts || gamingWatts != powerSettings.GamingWatts)
-                powerSettings.CustomApproved = false;
-            powerSettings.Idle = idle;
-            powerSettings.PluggedIn = ac;
-            powerSettings.Gaming = gaming;
-            powerSettings.IdleWatts = batteryWatts;
-            powerSettings.PluggedInWatts = acWatts;
-            powerSettings.GamingWatts = gamingWatts;
+            powerSettings.Idle = (LegionThermalMode)cmbPowerIdle.SelectedItem;
+            powerSettings.PluggedIn = (LegionThermalMode)cmbPowerPluggedIn.SelectedItem;
+            powerSettings.Gaming = (LegionThermalMode)cmbPowerGaming.SelectedItem;
             powerSettings.DetectSteam = chkSteamGames.Checked;
             powerSettings.Games.Clear();
             foreach (string game in lstPowerGames.Items) powerSettings.Games.Add(game);
@@ -1757,7 +1701,7 @@ namespace LegionGo2Installer
             bool configured = powerSession != null;
             bool busy = powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy;
             string state = !configured ? "Stopped" : powerSession.Paused || (!powerBusy && !powerTimer.Enabled)
-                ? "Paused / stopped" : powerSession.ObservedState.ToString();
+                ? "Paused / stopped" : powerSession.LastObserved.ToString();
             trayPowerStatus.Text = "Power mode: " + state;
             powerTray.Text = "Legion Go Control Center | " + (configured ? state : usb4ProtectionEnabled ? "USB4 protection" : state);
             trayStop.Enabled = configured && !busy && !trayExitRequested;
@@ -1982,11 +1926,6 @@ namespace LegionGo2Installer
                 lblPowerStatus.ForeColor = UI.Warn;
                 powerTimer.Stop();
                 RememberPowerResume(false);
-                if (powerSettings.UsesCustom && !string.IsNullOrEmpty(powerSession.PauseDiagnostic))
-                {
-                    try { powerSettings.CustomApproved = false; powerSettings.Save(); }
-                    catch (Exception ex) { AppendLog("Could not save Custom approval state: " + ex.Message, UI.Warn); }
-                }
                 AppendLog("Automatic Power Mode paused: " + powerSession.PauseReason, UI.Warn);
                 if (!string.IsNullOrEmpty(powerSession.PauseDiagnostic))
                     AppendLog(powerSession.PauseDiagnostic, UI.Muted);
@@ -1995,7 +1934,7 @@ namespace LegionGo2Installer
                     ShowTrayNotification("Automatic Power Mode paused", "Open the tray icon to review the reason.", ToolTipIcon.Warning);
                 return;
             }
-            lblPowerStatus.Text = "Monitoring | " + powerSession.ObservedState + " | " + powerSession.PowerSourceInfo + " | " +
+            lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved.ToString() + " | " + powerSession.PowerSourceInfo + " | " +
                 (powerSession.Game == null ? "No game | " + powerSession.DetectionInfo : "Game: " + powerSession.Game);
             lblPowerStatus.ForeColor = UI.Good;
             RefreshPowerTray();
@@ -2006,13 +1945,14 @@ namespace LegionGo2Installer
             if (powerSession != null || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy ||
                 !btnPowerEnable.Enabled) return;
             if (!startup && !resume && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching, including when you reopen Control Center?\n\n"
-                + "The tool uses Quiet, Balanced, Performance, Custom and optionally Eco (12 W) for battery desktop. "
-                + (CustomSelected(cmbPowerIdle) || CustomSelected(cmbPowerPluggedIn) || CustomSelected(cmbPowerGaming) ||
-                    object.Equals(cmbPowerIdle.SelectedItem, LegionThermalMode.Eco)
-                    ? "EXPERIMENTAL: Eco and Custom use Lenovo WMI to set all three power limits (SPL/SPPT/FPPT) to the chosen wattage. The app verifies the limits, returns to a factory preset on an applying failure when possible, and pauses instead of fighting external changes. Keep Legion Space available to select a factory preset manually if needed.\n\n" : "")
+                + "The tool uses Quiet, Balanced, Performance and Lenovo's native Custom mode. "
+                + (object.Equals(cmbPowerIdle.SelectedItem, LegionThermalMode.Custom) ||
+                    object.Equals(cmbPowerPluggedIn.SelectedItem, LegionThermalMode.Custom) ||
+                    object.Equals(cmbPowerGaming.SelectedItem, LegionThermalMode.Custom)
+                    ? "Custom only selects the Lenovo firmware mode; actual wattage is managed by Legion Space and may reset to firmware defaults when switching. Set or adjust it in Legion Space. Changing wattage within Custom does not pause monitoring; manually selecting a different thermal mode still pauses.\n\n" : "")
                 + "It checks running games every second and switches as soon as one is detected, returns after 12 seconds without a game to the desktop preset for the current power source (battery or plugged in), responds to power-source changes while on the desktop, "
                 + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit and restore the original mode, or Exit only to keep the current mode. "
-                + "This is experimental and does not change Windows power plans, fan curves or voltage settings. Exit only remembers monitoring; Stop & restore and Exit & restore forget it.",
+                + "This is experimental and does not write TDP limits, change Windows power plans or override fan settings. Exit only remembers monitoring; Stop & restore and Exit & restore forget it.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
                 MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             powerBusy = true;
@@ -2022,16 +1962,6 @@ namespace LegionGo2Installer
             try
             {
                 SavePowerSettings();
-                if (powerSettings.UsesCustom)
-                {
-                    if ((startup || resume) && !powerSettings.CustomApproved)
-                        throw new InvalidOperationException("Review the new Custom/Eco power limits and enable automatic switching manually once.");
-                    if (!startup && !resume)
-                    {
-                        powerSettings.CustomApproved = true;
-                        powerSettings.Save();
-                    }
-                }
                 powerSession = await Task.Run(delegate
                 {
                     var session = new GamePowerSession(powerSettings);
@@ -2053,11 +1983,6 @@ namespace LegionGo2Installer
             catch (Exception ex)
             {
                 RememberPowerResume(false);
-                if (powerSettings.UsesCustom && powerSettings.CustomApproved)
-                {
-                    try { powerSettings.CustomApproved = false; powerSettings.Save(); }
-                    catch (Exception saveError) { AppendLog("Could not save Custom approval state: " + saveError.Message, UI.Warn); }
-                }
                 lblPowerStatus.Text = "Unavailable: " + ex.Message;
                 lblPowerStatus.ForeColor = UI.Warn;
                 AppendLog(lblPowerStatus.Text, UI.Warn);
@@ -2075,10 +2000,10 @@ namespace LegionGo2Installer
             UpdatePowerControls();
             try
             {
-                ThermalState before = powerSession.ExpectedState;
+                LegionThermalMode before = powerSession.Expected;
                 await Task.Run(delegate { powerSession.Tick(); });
-                if (!before.Equals(powerSession.ExpectedState))
-                    AppendLog("Automatic Power Mode: " + before + " -> " + powerSession.ExpectedState, UI.Good);
+                if (before != powerSession.Expected)
+                    AppendLog("Automatic Power Mode: " + before + " -> " + powerSession.Expected, UI.Good);
                 ShowPowerSession();
             }
             finally
@@ -2202,9 +2127,6 @@ namespace LegionGo2Installer
             cmbPowerIdle.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             cmbPowerPluggedIn.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             cmbPowerGaming.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
-            wattsPowerIdle.ValueChanged += delegate { SavePowerSettingsFromUi(); };
-            wattsPowerPluggedIn.ValueChanged += delegate { SavePowerSettingsFromUi(); };
-            wattsPowerGaming.ValueChanged += delegate { SavePowerSettingsFromUi(); };
             chkSteamGames.CheckedChanged += delegate { SavePowerSettingsFromUi(); };
             chkPowerStartup.CheckedChanged += async delegate { await ChangePowerStartupAsync(chkPowerStartup.Checked); };
             Resize += delegate

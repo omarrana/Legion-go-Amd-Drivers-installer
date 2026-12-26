@@ -899,102 +899,21 @@ namespace LegionGo2Installer
         }
     }
 
-    // Eco is a configuration-only choice; it is never passed to firmware.
-    // Interface reference: LENOVO_GAMEZONE_DATA and LENOVO_OTHER_METHOD,
-    // https://github.com/hhd-dev/hwinfo/blob/master/devices/legion_go/readme.md
-    // https://github.com/jonmail/Legion-go-wmi/blob/main/legion-go-wmi.c
-    internal enum LegionThermalMode { Quiet = 1, Balanced = 2, Performance = 3, Custom = 255, Eco = 256 }
-
-    internal sealed class PowerLimits : IEquatable<PowerLimits>
-    {
-        internal readonly int Spl, Sppt, Fppt;
-        internal const uint SplId = 0x0102FF00, SpptId = 0x0101FF00, FpptId = 0x0103FF00;
-        internal PowerLimits(int spl, int sppt, int fppt)
-        {
-            if (spl < 5 || spl > 35 || sppt < spl || sppt > 45 || fppt < sppt || fppt > 45)
-                throw new InvalidOperationException("Unrecognized Lenovo custom power limits: " + spl + "/" + sppt + "/" + fppt + " W.");
-            Spl = spl; Sppt = sppt; Fppt = fppt;
-        }
-        internal static PowerLimits Fixed(int watts)
-        {
-            if (watts < 5 || watts > 35) throw new ArgumentOutOfRangeException("watts");
-            return new PowerLimits(watts, watts, watts);
-        }
-        public bool Equals(PowerLimits other)
-        {
-            return other != null && Spl == other.Spl && Sppt == other.Sppt && Fppt == other.Fppt;
-        }
-        public override bool Equals(object obj) { return Equals(obj as PowerLimits); }
-        public override int GetHashCode() { return (Spl * 397 ^ Sppt) * 397 ^ Fppt; }
-        public override string ToString()
-        {
-            return Spl == Sppt && Sppt == Fppt ? Spl + " W" : Spl + "/" + Sppt + "/" + Fppt + " W";
-        }
-        // Keep SPL <= SPPT <= FPPT throughout both decreasing and increasing transitions.
-        internal IEnumerable<KeyValuePair<uint, int>> WritesTo(PowerLimits target)
-        {
-            if (Spl > target.Spl) yield return new KeyValuePair<uint, int>(SplId, target.Spl);
-            if (Sppt > target.Sppt) yield return new KeyValuePair<uint, int>(SpptId, target.Sppt);
-            if (Fppt > target.Fppt) yield return new KeyValuePair<uint, int>(FpptId, target.Fppt);
-            if (Fppt < target.Fppt) yield return new KeyValuePair<uint, int>(FpptId, target.Fppt);
-            if (Sppt < target.Sppt) yield return new KeyValuePair<uint, int>(SpptId, target.Sppt);
-            if (Spl < target.Spl) yield return new KeyValuePair<uint, int>(SplId, target.Spl);
-        }
-    }
-
-    internal sealed class ThermalState : IEquatable<ThermalState>
-    {
-        internal readonly LegionThermalMode Mode;
-        internal readonly PowerLimits Limits;
-        internal ThermalState(LegionThermalMode mode, PowerLimits limits = null)
-        {
-            if (!LegionPowerManager.IsFirmwareMode((int)mode) ||
-                ((mode == LegionThermalMode.Custom) != (limits != null)))
-                throw new ArgumentException("Custom firmware mode requires actual power limits.");
-            Mode = mode; Limits = limits;
-        }
-        internal static ThermalState ForProfile(LegionThermalMode mode, int watts)
-        {
-            if (mode == LegionThermalMode.Eco) return new ThermalState(LegionThermalMode.Custom, PowerLimits.Fixed(12));
-            if (mode == LegionThermalMode.Custom) return new ThermalState(mode, PowerLimits.Fixed(watts));
-            return new ThermalState(mode);
-        }
-        public bool Equals(ThermalState other)
-        {
-            return other != null && Mode == other.Mode && object.Equals(Limits, other.Limits);
-        }
-        public override bool Equals(object obj) { return Equals(obj as ThermalState); }
-        public override int GetHashCode() { return (int)Mode * 397 ^ (Limits == null ? 0 : Limits.GetHashCode()); }
-        public override string ToString() { return Mode == LegionThermalMode.Custom ? "Custom " + Limits : Mode.ToString(); }
-    }
+    // Opt-in OEM mode switching. Custom (0xFF) selects Lenovo's native
+    // profile; Legion Space/firmware own its watts and fan settings.
+    // No SPL/SPPT/FPPT, embedded-controller, fan or voltage writes.
+    // Interface: LENOVO_GAMEZONE_DATA / GetSmartFanMode / SetSmartFanMode.
+    // Custom mode ID reference: https://github.com/jonmail/Legion-go-wmi/blob/main/legion-go-wmi.c
+    internal enum LegionThermalMode { Quiet = 1, Balanced = 2, Performance = 3, Custom = 255 }
 
     internal static class LegionPowerManager
     {
         internal static bool IsPreset(int mode) { return mode >= 1 && mode <= 3; }
-        internal static bool IsFirmwareMode(int mode)
+        internal static bool IsSupportedMode(int mode)
         {
             return IsPreset(mode) || mode == (int)LegionThermalMode.Custom;
         }
-        internal static bool IsProfile(int mode, bool battery)
-        {
-            return IsFirmwareMode(mode) || (battery && mode == (int)LegionThermalMode.Eco);
-        }
-        internal static string ModeName(LegionThermalMode mode)
-        {
-            return mode == LegionThermalMode.Eco ? "Eco (12 W)" : mode.ToString();
-        }
-        // Go 1 uses a conservative ceiling for all sources; Go 2 supports 35 W
-        // in Legion Space. Direct writes are verified; never raise these ceilings.
-        internal static int MaxCustomWatts(string model)
-        {
-            return !string.IsNullOrEmpty(model) && Regex.IsMatch(model.Trim(), @"^(83N0|83N1)[A-Z0-9]*$", RegexOptions.IgnoreCase)
-                ? 35 : 25;
-        }
-        internal static int DeviceCustomWatts()
-        {
-            try { return MaxCustomWatts(RequireSupportedDevice()); }
-            catch { return 25; }
-        }
+
 
         internal static bool IsSupportedDevice(string manufacturer, string model)
         {
@@ -1017,13 +936,9 @@ namespace LegionGo2Installer
 
         static T WithGameZone<T>(Func<ManagementObject, T> action)
         {
-            return WithActive("LENOVO_GAMEZONE_DATA", action);
-        }
-
-        static T WithActive<T>(string className, Func<ManagementObject, T> action)
-        {
             RequireSupportedDevice();
-            using (var search = new ManagementObjectSearcher(@"root\wmi", "SELECT * FROM " + className))
+            using (var search = new ManagementObjectSearcher(@"root\wmi",
+                "SELECT * FROM LENOVO_GAMEZONE_DATA"))
             using (var rows = search.Get())
             {
                 ManagementObject active = null;
@@ -1039,7 +954,7 @@ namespace LegionGo2Installer
                         }
                         active = row;
                     }
-                    if (active == null) throw new InvalidOperationException("Lenovo WMI interface is unavailable: " + className);
+                    if (active == null) throw new InvalidOperationException("Lenovo thermal mode WMI interface is unavailable.");
                     return action(active);
                 }
                 finally { if (active != null) active.Dispose(); }
@@ -1053,7 +968,7 @@ namespace LegionGo2Installer
                 if (result == null || result["Data"] == null)
                     throw new InvalidOperationException("Lenovo did not report a thermal mode.");
                 int mode = Convert.ToInt32(result["Data"]);
-                if (!IsFirmwareMode(mode))
+                if (!IsSupportedMode(mode))
                     throw new InvalidOperationException("Unknown Lenovo thermal mode (" + mode + "). Select a supported thermal mode in Legion Space first.");
                 return (LegionThermalMode)mode;
             }
@@ -1066,7 +981,7 @@ namespace LegionGo2Installer
 
         internal static void ChangeMode(LegionThermalMode expected, LegionThermalMode target)
         {
-            if (!IsFirmwareMode((int)expected) || !IsFirmwareMode((int)target))
+            if (!IsSupportedMode((int)expected) || !IsSupportedMode((int)target))
                 throw new InvalidOperationException("Unsupported thermal mode.");
             WithGameZone(delegate(ManagementObject device)
             {
@@ -1091,138 +1006,6 @@ namespace LegionGo2Installer
                 throw new InvalidOperationException("Lenovo did not confirm the requested thermal mode. Monitoring paused.");
             });
         }
-        static int ReadFeature(ManagementObject device, uint id)
-        {
-            using (var args = device.GetMethodParameters("GetFeatureValue"))
-            {
-                if (args == null) throw new InvalidOperationException("Lenovo GetFeatureValue is unavailable.");
-                args["IDs"] = id;
-                using (var result = device.InvokeMethod("GetFeatureValue", args, null))
-                {
-                    if (result == null || result["value"] == null)
-                        throw new InvalidOperationException("Lenovo did not return a power limit.");
-                    return Convert.ToInt32(result["value"]);
-                }
-            }
-        }
-
-        static PowerLimits ReadLimits(ManagementObject device)
-        {
-            return new PowerLimits(ReadFeature(device, PowerLimits.SplId),
-                ReadFeature(device, PowerLimits.SpptId), ReadFeature(device, PowerLimits.FpptId));
-        }
-
-        internal static ThermalState ReadState()
-        {
-            LegionThermalMode mode = ReadMode();
-            if (mode != LegionThermalMode.Custom) return new ThermalState(mode);
-            PowerLimits limits = WithActive("LENOVO_OTHER_METHOD", ReadLimits);
-            if (ReadMode() != mode)
-                throw new InvalidOperationException("Thermal mode changed while reading custom power limits.");
-            return new ThermalState(mode, limits);
-        }
-
-        static void SetFeature(ManagementObject device, uint id, int value)
-        {
-            using (var args = device.GetMethodParameters("SetFeatureValue"))
-            {
-                if (args == null) throw new InvalidOperationException("Lenovo SetFeatureValue is unavailable.");
-                args["IDs"] = id;
-                args["value"] = (uint)value;
-                using (var result = device.InvokeMethod("SetFeatureValue", args, null)) { }
-            }
-        }
-
-        internal static void ChangeState(ThermalState expected, ThermalState target)
-        {
-            string model = RequireSupportedDevice();
-            if (!ReadState().Equals(expected))
-                throw new InvalidOperationException("Thermal mode or power limits changed externally; no write attempted.");
-            if (expected.Equals(target)) return;
-            if (target.Mode != LegionThermalMode.Custom)
-            {
-                ChangeMode(expected.Mode, target.Mode);
-                return;
-            }
-            if (target.Limits.Spl > MaxCustomWatts(model))
-                throw new InvalidOperationException("Custom SPL exceeds the supported model limit. Select a lower TDP.");
-            // Check that the independent feature interface exposes both methods
-            // before switching to Custom, whose initial limits may be high.
-            WithActive("LENOVO_OTHER_METHOD", delegate(ManagementObject device)
-            {
-                using (var get = device.GetMethodParameters("GetFeatureValue"))
-                using (var set = device.GetMethodParameters("SetFeatureValue"))
-                {
-                    if (get == null || set == null)
-                        throw new InvalidOperationException("Custom power-limit WMI methods are unavailable.");
-                }
-                return true;
-            });
-            bool attempted = false;
-            try
-            {
-                if (expected.Mode != LegionThermalMode.Custom)
-                {
-                    attempted = true;
-                    ChangeMode(expected.Mode, LegionThermalMode.Custom);
-                    Thread.Sleep(800); // allow the firmware's default profile to settle
-                }
-                ThermalState current = ReadState();
-                if (current.Mode != LegionThermalMode.Custom ||
-                    (expected.Mode == LegionThermalMode.Custom && !current.Equals(expected)))
-                    throw new InvalidOperationException("Custom mode or limits changed externally.");
-                WithActive("LENOVO_OTHER_METHOD", delegate(ManagementObject device)
-                {
-                    if (ReadMode() != LegionThermalMode.Custom || !ReadLimits(device).Equals(current.Limits))
-                        throw new InvalidOperationException("Custom limits changed before writing.");
-                    foreach (var write in current.Limits.WritesTo(target.Limits))
-                    {
-                        if (ReadMode() != LegionThermalMode.Custom)
-                            throw new InvalidOperationException("Custom mode changed externally while applying limits.");
-                        attempted = true;
-                        SetFeature(device, write.Key, write.Value);
-                        Thread.Sleep(150);
-                    }
-                    return true;
-                });
-                // Require two consecutive exact readbacks, spaced apart.
-                // Never keep writing a limit that firmware refuses.
-                int confirmed = 0;
-                for (int attempt = 0; attempt < 6; attempt++)
-                {
-                    Thread.Sleep(400);
-                    ThermalState observed = ReadState();
-                    if (observed.Mode != LegionThermalMode.Custom)
-                        throw new InvalidOperationException("Custom mode changed externally.");
-                    confirmed = observed.Equals(target) ? confirmed + 1 : 0;
-                    if (confirmed >= 2) return;
-                }
-                throw new InvalidOperationException("Lenovo did not retain the requested SPL/SPPT/FPPT (" + target.Limits + ").");
-            }
-            catch (Exception ex)
-            {
-                string fallback = "";
-                if (attempted)
-                {
-                    try
-                    {
-                        if (ReadMode() == LegionThermalMode.Custom)
-                        {
-                            LegionThermalMode safe = expected.Mode == LegionThermalMode.Custom
-                                ? LegionThermalMode.Quiet : expected.Mode;
-                            ChangeMode(LegionThermalMode.Custom, safe);
-                            fallback = " Returned to " + safe + ".";
-                        }
-                        else fallback = " External mode preserved.";
-                    }
-                    catch (Exception rollback)
-                    {
-                        fallback = " Fallback failed: " + rollback.Message + ". Select Quiet or Balanced manually.";
-                    }
-                }
-                throw new InvalidOperationException(ex.Message + fallback, ex);
-            }
-        }
     }
 
     internal sealed class GamePowerSettings
@@ -1233,12 +1016,6 @@ namespace LegionGo2Installer
         internal LegionThermalMode Gaming = LegionThermalMode.Performance;
         internal bool DetectSteam = true;
         internal bool ResumeOnLaunch;
-        internal bool CustomApproved;
-        internal int IdleWatts = 12, PluggedInWatts = 20, GamingWatts = 25;
-        internal bool UsesCustom
-        {
-            get { return !LegionPowerManager.IsPreset((int)Idle) || !LegionPowerManager.IsPreset((int)PluggedIn) || !LegionPowerManager.IsPreset((int)Gaming); }
-        }
         internal readonly List<string> Games = new List<string>();
 
         internal static string ExePath(string path)
@@ -1260,16 +1037,12 @@ namespace LegionGo2Installer
                 if (k == null) return s;
                 object idle = k.GetValue("IdleMode"), gaming = k.GetValue("GamingMode"), steam = k.GetValue("DetectSteam");
                 object pluggedIn = k.GetValue("PluggedInMode");
-                bool modern = object.Equals(k.GetValue("PowerProfileSchema"), 2);
-                if (pluggedIn is int && LegionPowerManager.IsProfile((int)pluggedIn, false)) s.PluggedIn = (LegionThermalMode)(int)pluggedIn;
-                if (idle is int && LegionPowerManager.IsProfile((int)idle, true))
-                    s.Idle = !modern && (int)idle == 255 ? LegionThermalMode.Eco : (LegionThermalMode)(int)idle;
+                s.PluggedIn = DecodeMode(pluggedIn, s.PluggedIn, false);
+                s.Idle = DecodeMode(idle, s.Idle, true);
                 s.ResumeOnLaunch = DecodeResumeOnLaunch(k.GetValue("ResumeOnLaunch"));
-                if (gaming is int && LegionPowerManager.IsProfile((int)gaming, false)) s.Gaming = (LegionThermalMode)(int)gaming;
-                s.IdleWatts = DecodeWatts(k.GetValue("IdleWatts"), 12);
-                s.PluggedInWatts = DecodeWatts(k.GetValue("PluggedInWatts"), 20);
-                s.GamingWatts = DecodeWatts(k.GetValue("GamingWatts"), 25);
-                s.CustomApproved = modern && DecodeResumeOnLaunch(k.GetValue("CustomApproved"));
+                s.Gaming = DecodeMode(gaming, s.Gaming, false);
+                // Old test-build wattage fields and approval flags are deliberately
+                // ignored. Native Custom is managed entirely by Lenovo.
                 if (steam is int) s.DetectSteam = (int)steam != 0;
                 foreach (string item in k.GetValue("Games") as string[] ?? new string[0])
                 {
@@ -1280,9 +1053,13 @@ namespace LegionGo2Installer
             return s;
         }
 
-        internal static int DecodeWatts(object value, int fallback)
+        internal static LegionThermalMode DecodeMode(object raw, LegionThermalMode fallback, bool battery)
         {
-            return value is int && (int)value >= 5 && (int)value <= 35 ? (int)value : fallback;
+            if (!(raw is int)) return fallback;
+            int value = (int)raw;
+            // Legacy test-build Eco choice 256 now means native Custom.
+            if (battery && value == 256) return LegionThermalMode.Custom;
+            return LegionPowerManager.IsSupportedMode(value) ? (LegionThermalMode)value : fallback;
         }
 
         internal static bool DecodeResumeOnLaunch(object raw)
@@ -1305,11 +1082,6 @@ namespace LegionGo2Installer
                 k.SetValue("IdleMode", (int)Idle, RegistryValueKind.DWord);
                 k.SetValue("PluggedInMode", (int)PluggedIn, RegistryValueKind.DWord);
                 k.SetValue("GamingMode", (int)Gaming, RegistryValueKind.DWord);
-                k.SetValue("PowerProfileSchema", 2, RegistryValueKind.DWord);
-                k.SetValue("IdleWatts", IdleWatts, RegistryValueKind.DWord);
-                k.SetValue("PluggedInWatts", PluggedInWatts, RegistryValueKind.DWord);
-                k.SetValue("GamingWatts", GamingWatts, RegistryValueKind.DWord);
-                k.SetValue("CustomApproved", CustomApproved ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("DetectSteam", DetectSteam ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("Games", Games.ToArray(), RegistryValueKind.MultiString);
             }
@@ -1963,36 +1735,25 @@ namespace LegionGo2Installer
     {
         internal const int PollIntervalMs = 1000;
         internal const int ReturnDelaySeconds = 12;
-        private readonly ThermalState idle, pluggedIn, gaming;
+        private readonly LegionThermalMode idle, pluggedIn, gaming;
         private bool sawGame;
         private TimeSpan lastGame;
         internal GamePowerPolicy(LegionThermalMode idleMode, LegionThermalMode pluggedInMode, LegionThermalMode gamingMode)
-            : this(new GamePowerSettings { Idle = idleMode, PluggedIn = pluggedInMode, Gaming = gamingMode }) { }
-
-        internal GamePowerPolicy(GamePowerSettings s)
         {
-            if (!LegionPowerManager.IsProfile((int)s.Idle, true) ||
-                !LegionPowerManager.IsProfile((int)s.PluggedIn, false) ||
-                !LegionPowerManager.IsProfile((int)s.Gaming, false))
-                throw new ArgumentException("Eco is available only for battery desktop.");
-            idle = ThermalState.ForProfile(s.Idle, s.IdleWatts);
-            pluggedIn = ThermalState.ForProfile(s.PluggedIn, s.PluggedInWatts);
-            gaming = ThermalState.ForProfile(s.Gaming, s.GamingWatts);
-        }
-
-        internal ThermalState TargetState(bool gameRunning, TimeSpan elapsed, PowerLineStatus source)
-        {
-            if (gameRunning) { sawGame = true; lastGame = elapsed; }
-            ThermalState target = gameRunning || (sawGame && elapsed - lastGame < TimeSpan.FromSeconds(ReturnDelaySeconds)) ? gaming
-                : source == PowerLineStatus.Online ? pluggedIn : idle;
-            if (source == PowerLineStatus.Unknown && target.Mode == LegionThermalMode.Custom)
-                return new ThermalState(LegionThermalMode.Quiet);
-            return target;
+            if (!LegionPowerManager.IsSupportedMode((int)idleMode) || !LegionPowerManager.IsSupportedMode((int)pluggedInMode) ||
+                !LegionPowerManager.IsSupportedMode((int)gamingMode))
+                throw new ArgumentException("Unsupported Lenovo thermal mode.");
+            idle = idleMode; pluggedIn = pluggedInMode; gaming = gamingMode;
         }
 
         internal LegionThermalMode Target(bool gameRunning, TimeSpan elapsed, PowerLineStatus source)
         {
-            return TargetState(gameRunning, elapsed, source).Mode;
+            if (gameRunning) { sawGame = true; lastGame = elapsed; }
+            LegionThermalMode target = gameRunning || (sawGame && elapsed - lastGame < TimeSpan.FromSeconds(ReturnDelaySeconds))
+                ? gaming : source == PowerLineStatus.Online ? pluggedIn : idle;
+            // Unknown initial source must not activate a possibly high Custom profile.
+            return target == LegionThermalMode.Custom && source == PowerLineStatus.Unknown
+                ? LegionThermalMode.Quiet : target;
         }
 
         internal static bool KeepResumeAfterStop(bool forUpdate, bool rememberedActive, bool restored)
@@ -2000,9 +1761,9 @@ namespace LegionGo2Installer
             return forUpdate && rememberedActive && restored;
         }
 
-        internal static bool CanRestore(ThermalState observed, ThermalState lastApplied, bool manualOverride)
+        internal static bool CanRestore(LegionThermalMode observed, LegionThermalMode lastApplied, bool manualOverride)
         {
-            return !manualOverride && observed.Equals(lastApplied);
+            return !manualOverride && observed == lastApplied;
         }
     }
 
@@ -2010,20 +1771,17 @@ namespace LegionGo2Installer
     // take priority; on clean stop restore the original mode when still ours.
     internal sealed class GamePowerSession
     {
-        internal readonly ThermalState InitialState;
-        internal ThermalState ExpectedState { get; private set; }
-        internal ThermalState ObservedState { get; private set; }
-        internal LegionThermalMode Original { get { return InitialState.Mode; } }
-        internal LegionThermalMode Expected { get { return ExpectedState.Mode; } }
+        internal readonly LegionThermalMode Original;
+        internal LegionThermalMode Expected { get; private set; }
         internal bool Paused { get; private set; }
         internal string PauseReason { get; private set; }
         internal string PauseDiagnostic { get; private set; }
         internal string Game { get; private set; }
-        internal LegionThermalMode LastObserved { get { return ObservedState.Mode; } }
+        internal LegionThermalMode LastObserved { get; private set; }
         private bool manualOverride;
         private readonly GamePowerPolicy policy;
-        private readonly Func<ThermalState> readState;
-        private readonly Action<ThermalState, ThermalState> changeState;
+        private readonly Func<LegionThermalMode> readMode;
+        private readonly Action<LegionThermalMode, LegionThermalMode> changeMode;
         private readonly Func<string> detectGame;
         private readonly Func<TimeSpan> elapsed;
         private readonly Func<PowerLineStatus> readPowerLine;
@@ -2046,8 +1804,8 @@ namespace LegionGo2Installer
             catch { return PowerLineStatus.Unknown; }
         }
 
-        internal GamePowerSession(GamePowerSettings s) : this(new GamePowerPolicy(s),
-            LegionPowerManager.ReadState, LegionPowerManager.ChangeState, null, MakeClock(), ReadPowerLine)
+        internal GamePowerSession(GamePowerSettings s) : this(s.Idle, s.PluggedIn, s.Gaming,
+            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, null, MakeClock(), ReadPowerLine)
         {
             automatic = new AutomaticGameDetector(s);
             detectGame = automatic.FindGame;
@@ -2057,16 +1815,11 @@ namespace LegionGo2Installer
         internal GamePowerSession(LegionThermalMode idle, LegionThermalMode pluggedIn, LegionThermalMode gaming,
             Func<LegionThermalMode> read, Action<LegionThermalMode, LegionThermalMode> write,
             Func<string> detector, Func<TimeSpan> clock, Func<PowerLineStatus> powerLine)
-            : this(new GamePowerPolicy(idle, pluggedIn, gaming), () => new ThermalState(read()),
-                  (a, b) => write(a.Mode, b.Mode), detector, clock, powerLine) { }
-
-        internal GamePowerSession(GamePowerPolicy powerPolicy,
-            Func<ThermalState> read, Action<ThermalState, ThermalState> write,
-            Func<string> detector, Func<TimeSpan> clock, Func<PowerLineStatus> powerLine)
         {
-            policy = powerPolicy;
-            readState = read; changeState = write; detectGame = detector; elapsed = clock; readPowerLine = powerLine;
-            InitialState = ExpectedState = ObservedState = readState();
+            policy = new GamePowerPolicy(idle, pluggedIn, gaming);
+            readMode = read; changeMode = write; detectGame = detector; elapsed = clock; readPowerLine = powerLine;
+            Original = Expected = LastObserved = readMode();
+            if (!LegionPowerManager.IsSupportedMode((int)Original)) throw new InvalidOperationException("Unsupported starting mode.");
         }
 
         internal void Tick()
@@ -2084,37 +1837,35 @@ namespace LegionGo2Installer
                 if (!known && lastKnownSource != PowerLineStatus.Unknown) PowerSourceInfo += " (last known)";
 
                 stage = "Reading Lenovo thermal mode";
-                ObservedState = readState();
-                if (!ObservedState.Equals(ExpectedState) && !sourceChanged)
+                LastObserved = readMode();
+                if (LastObserved != Expected && !sourceChanged)
                 {
                     manualOverride = true;
-                    Pause("External change: expected " + ExpectedState + ", observed " + ObservedState + ". Review Legion Space; monitoring paused.");
+                    Pause("Manual or external mode change detected. Monitoring paused.");
                     return;
                 }
                 stage = "Detecting running games";
                 Game = detectGame();
                 stage = "Selecting thermal preset";
-                ThermalState target = policy.TargetState(Game != null, elapsed(), lastKnownSource);
-                if (!ObservedState.Equals(ExpectedState))
+                LegionThermalMode target = policy.Target(Game != null, elapsed(), lastKnownSource);
+                if (LastObserved != Expected)
                 {
-                    // A confirmed AC/DC transition can reset Custom limits.
-                    // Accept the exact desired state, or an observed wattage change
-                    // within the same Custom firmware mode, only on that transition.
-                    if (!ObservedState.Equals(target) &&
-                        !(sourceChanged && ObservedState.Mode == LegionThermalMode.Custom &&
-                          ExpectedState.Mode == LegionThermalMode.Custom))
+                    // Lenovo may have already selected the requested preset as the cable
+                    // state changes. Accept the exact desired mode; never overwrite a
+                    // conflicting external mode, even during a power-source transition.
+                    if (LastObserved != target)
                     {
                         manualOverride = true;
                         Pause("External mode change during power-source transition. Monitoring paused.");
                         return;
                     }
-                    ExpectedState = ObservedState;
+                    Expected = LastObserved;
                 }
-                if (!target.Equals(ExpectedState))
+                if (target != Expected)
                 {
                     stage = "Applying and verifying Lenovo thermal mode";
-                    changeState(ExpectedState, target);
-                    ExpectedState = ObservedState = target;
+                    changeMode(Expected, target);
+                    Expected = LastObserved = target;
                 }
             }
             catch (Exception ex)
@@ -2139,12 +1890,12 @@ namespace LegionGo2Installer
         internal string Stop(out bool restored)
         {
             restored = false;
-            ThermalState current = readState();
-            if (!GamePowerPolicy.CanRestore(current, ExpectedState, manualOverride))
+            LegionThermalMode current = readMode();
+            if (!GamePowerPolicy.CanRestore(current, Expected, manualOverride))
                 return "Stopped. External mode preserved: " + current + ".";
-            if (!current.Equals(InitialState)) changeState(current, InitialState);
+            if (current != Original) changeMode(current, Original);
             restored = true;
-            return "Stopped. Original mode restored: " + InitialState + ".";
+            return "Stopped. Original mode restored: " + Original + ".";
         }
     }
 }
