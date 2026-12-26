@@ -15,6 +15,7 @@ using System.Xml;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
+using PowerLineStatus = System.Windows.Forms.PowerLineStatus;
 
 namespace LegionGo2Installer
 {
@@ -917,6 +918,7 @@ namespace LegionGo2Installer
     {
         private const string SettingsPath = @"Software\LegionGoAMDDriverToolkit\AutomaticPowerMode";
         internal LegionThermalMode Idle = LegionThermalMode.Quiet;
+        internal LegionThermalMode PluggedIn = LegionThermalMode.Balanced;
         internal LegionThermalMode Gaming = LegionThermalMode.Performance;
         internal bool DetectSteam = true;
         internal readonly List<string> Games = new List<string>();
@@ -939,6 +941,8 @@ namespace LegionGo2Installer
             {
                 if (k == null) return s;
                 object idle = k.GetValue("IdleMode"), gaming = k.GetValue("GamingMode"), steam = k.GetValue("DetectSteam");
+                object pluggedIn = k.GetValue("PluggedInMode");
+                if (pluggedIn is int && LegionPowerManager.IsPreset((int)pluggedIn)) s.PluggedIn = (LegionThermalMode)(int)pluggedIn;
                 if (idle is int && LegionPowerManager.IsPreset((int)idle)) s.Idle = (LegionThermalMode)(int)idle;
                 if (gaming is int && LegionPowerManager.IsPreset((int)gaming)) s.Gaming = (LegionThermalMode)(int)gaming;
                 if (steam is int) s.DetectSteam = (int)steam != 0;
@@ -956,6 +960,7 @@ namespace LegionGo2Installer
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(SettingsPath))
             {
                 k.SetValue("IdleMode", (int)Idle, RegistryValueKind.DWord);
+                k.SetValue("PluggedInMode", (int)PluggedIn, RegistryValueKind.DWord);
                 k.SetValue("GamingMode", (int)Gaming, RegistryValueKind.DWord);
                 k.SetValue("DetectSteam", DetectSteam ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("Games", Games.ToArray(), RegistryValueKind.MultiString);
@@ -1585,19 +1590,22 @@ namespace LegionGo2Installer
     {
         internal const int PollIntervalMs = 1000;
         internal const int ReturnDelaySeconds = 12;
-        private readonly LegionThermalMode idle, gaming;
+        private readonly LegionThermalMode idle, pluggedIn, gaming;
         private bool sawGame;
         private TimeSpan lastGame;
-        internal GamePowerPolicy(LegionThermalMode idleMode, LegionThermalMode gamingMode)
+        internal GamePowerPolicy(LegionThermalMode idleMode, LegionThermalMode pluggedInMode, LegionThermalMode gamingMode)
         {
-            if (!LegionPowerManager.IsPreset((int)idleMode) || !LegionPowerManager.IsPreset((int)gamingMode))
+            if (!LegionPowerManager.IsPreset((int)idleMode) || !LegionPowerManager.IsPreset((int)pluggedInMode) ||
+                !LegionPowerManager.IsPreset((int)gamingMode))
                 throw new ArgumentException("Only Lenovo preset thermal modes are supported.");
-            idle = idleMode; gaming = gamingMode;
+            idle = idleMode; pluggedIn = pluggedInMode; gaming = gamingMode;
         }
-        internal LegionThermalMode Target(bool gameRunning, TimeSpan elapsed)
+
+        internal LegionThermalMode Target(bool gameRunning, TimeSpan elapsed, PowerLineStatus source)
         {
             if (gameRunning) { sawGame = true; lastGame = elapsed; return gaming; }
-            return sawGame && elapsed - lastGame < TimeSpan.FromSeconds(ReturnDelaySeconds) ? gaming : idle;
+            if (sawGame && elapsed - lastGame < TimeSpan.FromSeconds(ReturnDelaySeconds)) return gaming;
+            return source == PowerLineStatus.Online ? pluggedIn : idle;
         }
 
         internal static bool CanRestore(LegionThermalMode observed, LegionThermalMode lastApplied, bool manualOverride)
@@ -1622,6 +1630,10 @@ namespace LegionGo2Installer
         private readonly Action<LegionThermalMode, LegionThermalMode> changeMode;
         private readonly Func<string> detectGame;
         private readonly Func<TimeSpan> elapsed;
+        private readonly Func<PowerLineStatus> readPowerLine;
+        // An unknown reading does not undo a previously confirmed source.
+        private PowerLineStatus lastKnownSource = PowerLineStatus.Unknown;
+        internal string PowerSourceInfo { get; private set; }
 
         private readonly AutomaticGameDetector automatic;
         internal string DetectionInfo { get { return automatic == null ? "" : automatic.Status; } }
@@ -1632,20 +1644,26 @@ namespace LegionGo2Installer
             return delegate { return clock.Elapsed; };
         }
 
-        internal GamePowerSession(GamePowerSettings s) : this(s.Idle, s.Gaming,
-            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, null, MakeClock())
+        static PowerLineStatus ReadPowerLine()
+        {
+            try { return System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus; }
+            catch { return PowerLineStatus.Unknown; }
+        }
+
+        internal GamePowerSession(GamePowerSettings s) : this(s.Idle, s.PluggedIn, s.Gaming,
+            LegionPowerManager.ReadMode, LegionPowerManager.ChangeMode, null, MakeClock(), ReadPowerLine)
         {
             automatic = new AutomaticGameDetector(s);
             detectGame = automatic.FindGame;
         }
 
         // Testable without touching hardware or the registry.
-        internal GamePowerSession(LegionThermalMode idle, LegionThermalMode gaming,
+        internal GamePowerSession(LegionThermalMode idle, LegionThermalMode pluggedIn, LegionThermalMode gaming,
             Func<LegionThermalMode> read, Action<LegionThermalMode, LegionThermalMode> write,
-            Func<string> detector, Func<TimeSpan> clock)
+            Func<string> detector, Func<TimeSpan> clock, Func<PowerLineStatus> powerLine)
         {
-            policy = new GamePowerPolicy(idle, gaming);
-            readMode = read; changeMode = write; detectGame = detector; elapsed = clock;
+            policy = new GamePowerPolicy(idle, pluggedIn, gaming);
+            readMode = read; changeMode = write; detectGame = detector; elapsed = clock; readPowerLine = powerLine;
             Original = Expected = LastObserved = readMode();
             if (!LegionPowerManager.IsPreset((int)Original)) throw new InvalidOperationException("Unsupported starting mode.");
         }
@@ -1655,15 +1673,36 @@ namespace LegionGo2Installer
             if (Paused) return;
             try
             {
+                PowerLineStatus sample = readPowerLine();
+                bool known = sample == PowerLineStatus.Online || sample == PowerLineStatus.Offline;
+                bool sourceChanged = known && lastKnownSource != PowerLineStatus.Unknown && sample != lastKnownSource;
+                if (known) lastKnownSource = sample;
+                PowerSourceInfo = lastKnownSource == PowerLineStatus.Online ? "Plugged in"
+                    : lastKnownSource == PowerLineStatus.Offline ? "Battery" : "Power unknown (battery preset)";
+                if (!known && lastKnownSource != PowerLineStatus.Unknown) PowerSourceInfo += " (last known)";
+
                 LastObserved = readMode();
-                if (LastObserved != Expected)
+                if (LastObserved != Expected && !sourceChanged)
                 {
                     manualOverride = true;
                     Pause("Manual or external mode change detected. Monitoring paused.");
                     return;
                 }
                 Game = detectGame();
-                LegionThermalMode target = policy.Target(Game != null, elapsed());
+                LegionThermalMode target = policy.Target(Game != null, elapsed(), lastKnownSource);
+                if (LastObserved != Expected)
+                {
+                    // Lenovo may have already selected the requested preset as the cable
+                    // state changes. Accept the exact desired mode; never overwrite a
+                    // conflicting external mode, even during a power-source transition.
+                    if (LastObserved != target)
+                    {
+                        manualOverride = true;
+                        Pause("External mode change during power-source transition. Monitoring paused.");
+                        return;
+                    }
+                    Expected = LastObserved;
+                }
                 if (target != Expected)
                 {
                     changeMode(Expected, target);

@@ -68,8 +68,8 @@ namespace LegionGo2Installer
                 AssertSeparated(new[] { new Rectangle(0, 0, 1136, 49), new Rectangle(0, 49, 1136, 31),
                     new Rectangle(0, 92, 1136, 256), new Rectangle(0, 362, 1136, 292) }, page, scale);
                 AssertSeparated(new[] { new Rectangle(24, 9, 1088, 38), new Rectangle(24, 49, 1088, 47),
-                    new Rectangle(24, 98, 538, 28), new Rectangle(574, 98, 538, 28),
-                    new Rectangle(24, 127, 538, 52), new Rectangle(574, 127, 538, 52),
+                    new Rectangle(24, 98, 352, 28), new Rectangle(392, 98, 352, 28), new Rectangle(760, 98, 352, 28),
+                    new Rectangle(24, 127, 352, 52), new Rectangle(392, 127, 352, 52), new Rectangle(760, 127, 352, 52),
                     new Rectangle(24, 188, 538, 54), new Rectangle(574, 188, 538, 54) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 256), scale), scale);
                 AssertSeparated(new[] { new Rectangle(24, 9, 1088, 35), new Rectangle(24, 47, 1088, 38),
@@ -346,8 +346,8 @@ namespace LegionGo2Installer
                 live = target;
                 writes++;
             };
-            var session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
-                () => live, change, () => running, () => time);
+            var session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, change, () => running, () => time, () => PowerLineStatus.Offline);
             session.Tick();
             Assert(live == LegionThermalMode.Quiet && writes == 1, "Desktop begins in Quiet.");
             session.Tick();
@@ -362,8 +362,8 @@ namespace LegionGo2Installer
             Assert(live == LegionThermalMode.Quiet && writes == 3, "Cooldown ends in Quiet.");
             session.Stop();
             Assert(live == LegionThermalMode.Balanced && writes == 4, "Clean stop restores original mode.");
-            session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
-                () => live, change, () => running, () => time);
+            session = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, change, () => running, () => time, () => PowerLineStatus.Offline);
             session.Tick();
             live = LegionThermalMode.Performance;
             int before = writes;
@@ -371,11 +371,68 @@ namespace LegionGo2Installer
             Assert(session.Paused && writes == before, "External mode change pauses automation.");
             session.Stop();
             Assert(live == LegionThermalMode.Performance && writes == before, "External mode change preserved on stop.");
-            var failing = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Performance,
-                () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time);
+            var failing = new GamePowerSession(LegionThermalMode.Quiet, LegionThermalMode.Balanced, LegionThermalMode.Performance,
+                () => live, (a, b) => { throw new IOException("Simulated WMI failure"); }, () => null, () => time, () => PowerLineStatus.Offline);
             failing.Tick();
             Assert(failing.Paused && live == LegionThermalMode.Performance, "WMI failure pauses without repeated writes.");
+            TestPowerSourceSwitching();
             Console.WriteLine("Automatic Power Mode: device allow-list, game library/manual detection, Epic metadata, fullscreen geometry/immediate activation, cooldown, transitions, external override and restore tests passed (in-memory).");
+        }
+
+        static void TestPowerSourceSwitching()
+        {
+            var defaults = new GamePowerSettings();
+            Assert(defaults.Idle == LegionThermalMode.Quiet && defaults.PluggedIn == LegionThermalMode.Balanced &&
+                defaults.Gaming == LegionThermalMode.Performance, "Default battery, AC and gaming modes.");
+            var custom = new GamePowerPolicy(LegionThermalMode.Balanced, LegionThermalMode.Performance, LegionThermalMode.Quiet);
+            Assert(custom.Target(false, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Performance, "AC preset is configurable.");
+            Assert(custom.Target(false, TimeSpan.Zero, PowerLineStatus.Offline) == LegionThermalMode.Balanced, "Battery preset is configurable.");
+            Assert(custom.Target(true, TimeSpan.Zero, PowerLineStatus.Online) == LegionThermalMode.Quiet, "Gaming setting takes precedence even on AC.");
+            AssertThrows(() => new GamePowerPolicy(LegionThermalMode.Quiet, (LegionThermalMode)255, LegionThermalMode.Performance), "Reject unsupported AC preset.");
+
+            LegionThermalMode live = LegionThermalMode.Performance;
+            PowerLineStatus source = PowerLineStatus.Unknown;
+            string game = null;
+            TimeSpan time = TimeSpan.Zero;
+            int writes = 0;
+            Action<LegionThermalMode, LegionThermalMode> change = (a, b) => { Assert(live == a, "No unverified mode write."); live = b; writes++; };
+            var session = new GamePowerSession(defaults.Idle, defaults.PluggedIn, defaults.Gaming,
+                () => live, change, () => game, () => time, () => source);
+            session.Tick();
+            Assert(live == LegionThermalMode.Quiet, "Unknown initial source uses battery preset.");
+            source = PowerLineStatus.Online; session.Tick();
+            Assert(live == LegionThermalMode.Balanced && session.PowerSourceInfo == "Plugged in", "Plugging in selects AC preset immediately.");
+            int before = writes;
+            source = PowerLineStatus.Unknown; session.Tick();
+            Assert(live == LegionThermalMode.Balanced && writes == before, "Transient unknown keeps the last confirmed AC source.");
+            source = PowerLineStatus.Offline; session.Tick();
+            Assert(live == LegionThermalMode.Quiet && session.PowerSourceInfo == "Battery", "Unplugging selects battery preset immediately.");
+            game = "Game"; time = TimeSpan.FromSeconds(1); session.Tick();
+            Assert(live == LegionThermalMode.Performance, "Games activate gaming profile on battery.");
+            before = writes;
+            source = PowerLineStatus.Online; time = TimeSpan.FromSeconds(2); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == before, "Plugging in during gameplay keeps gaming preset.");
+            source = PowerLineStatus.Offline; time = TimeSpan.FromSeconds(3); session.Tick();
+            Assert(live == LegionThermalMode.Performance && writes == before, "Unplugging during gameplay keeps gaming preset.");
+            game = null; source = PowerLineStatus.Online; time = TimeSpan.FromSeconds(5); session.Tick();
+            Assert(live == LegionThermalMode.Performance, "Power-source changes preserve the game cooldown.");
+            time = TimeSpan.FromSeconds(15); session.Tick();
+            Assert(live == LegionThermalMode.Balanced, "After cooldown, return to the current AC desktop preset.");
+            source = PowerLineStatus.Offline; live = LegionThermalMode.Quiet; before = writes; session.Tick();
+            Assert(!session.Paused && session.Expected == LegionThermalMode.Quiet && writes == before, "Accept the exact desired preset if firmware already applied it during unplugging.");
+            source = PowerLineStatus.Online; live = LegionThermalMode.Performance; session.Tick();
+            Assert(session.Paused && writes == before && live == LegionThermalMode.Performance, "Preserve a conflicting external mode even during AC change.");
+            session.Stop();
+            Assert(live == LegionThermalMode.Performance && writes == before, "Restore must not overwrite an external override.");
+
+            live = LegionThermalMode.Quiet; source = PowerLineStatus.Online;
+            session = new GamePowerSession(defaults.Idle, defaults.PluggedIn, defaults.Gaming,
+                () => live, change, () => game, () => time, () => source);
+            session.Tick();
+            Assert(live == LegionThermalMode.Balanced, "Monitoring starts with AC preset when already plugged in.");
+            session.Stop();
+            Assert(live == LegionThermalMode.Quiet, "Clean stop restores the initial mode.");
+            Console.WriteLine("AC/battery power policy: defaults, configurable presets, unknown source, plug/unplug, gaming precedence, cooldown, firmware/external changes and restore tests passed.");
         }
 
         static void TestPowerStartupAndTray()

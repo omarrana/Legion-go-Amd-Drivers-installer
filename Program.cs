@@ -496,7 +496,7 @@ namespace LegionGo2Installer
         NvidiaCode43Manager.State nvidiaState;
         bool nvidiaView;
         Button btnPowerEnable, btnPowerStop, btnPowerAdd, btnPowerRemove;
-        ComboBox cmbPowerIdle, cmbPowerGaming;
+        ComboBox cmbPowerIdle, cmbPowerPluggedIn, cmbPowerGaming;
         CheckBox chkSteamGames;
         ListBox lstPowerGames;
         Label lblPowerStatus, lblPowerNote;
@@ -763,23 +763,26 @@ namespace LegionGo2Installer
 
             Panel power = pages[4];
             dashboard.Label(power, "Automatic Power Mode", 0, 0, 1136, 49, 37, UI.Fg, true);
-            dashboard.Label(power, "Switch between Lenovo thermal presets when a game starts or closes.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            dashboard.Label(power, "Switch Lenovo thermal presets by power source and game activity.", 0, 49, 1136, 31, 22, UI.Muted, false);
             Card auto = dashboard.Box(power, 0, 92, 1136, 256);
             dashboard.Label(auto, "Power profiles", 24, 9, 1088, 38, 29, UI.Fg, true);
             lblPowerStatus = dashboard.Label(auto, "Disabled. Enable to start monitoring in this session.", 24, 49, 1088, 47, 22, UI.Accent2, true);
-            dashboard.Label(auto, "Desktop / no game", 24, 98, 538, 28, 21, UI.Muted, true);
-            dashboard.Label(auto, "Gaming", 574, 98, 538, 28, 21, UI.Muted, true);
-            cmbPowerIdle = new ComboBox { AccessibleName = "Desktop thermal mode" };
+            dashboard.Label(auto, "Battery / desktop", 24, 98, 352, 28, 21, UI.Muted, true);
+            dashboard.Label(auto, "Plugged in / desktop", 392, 98, 352, 28, 21, UI.Muted, true);
+            dashboard.Label(auto, "Gaming", 760, 98, 352, 28, 21, UI.Muted, true);
+            cmbPowerIdle = new ComboBox { AccessibleName = "Battery desktop thermal mode" };
+            cmbPowerPluggedIn = new ComboBox { AccessibleName = "Plugged in desktop thermal mode" };
             cmbPowerGaming = new ComboBox { AccessibleName = "Gaming thermal mode" };
-            foreach (ComboBox combo in new[] { cmbPowerIdle, cmbPowerGaming })
+            foreach (ComboBox combo in new[] { cmbPowerIdle, cmbPowerPluggedIn, cmbPowerGaming })
             {
                 ScaledSurface.StyleCombo(combo);
                 combo.Items.Add(LegionThermalMode.Quiet);
                 combo.Items.Add(LegionThermalMode.Balanced);
                 combo.Items.Add(LegionThermalMode.Performance);
             }
-            dashboard.Put(auto, cmbPowerIdle, 24, 127, 538, 52, 23, true);
-            dashboard.Put(auto, cmbPowerGaming, 574, 127, 538, 52, 23, true);
+            dashboard.Put(auto, cmbPowerIdle, 24, 127, 352, 52, 23, true);
+            dashboard.Put(auto, cmbPowerPluggedIn, 392, 127, 352, 52, 23, true);
+            dashboard.Put(auto, cmbPowerGaming, 760, 127, 352, 52, 23, true);
             btnPowerEnable = dashboard.Button(auto, "Enable automatic switching", 24, 188, 538, 54, 22, true);
             btnPowerStop = dashboard.Button(auto, "Stop && restore", 574, 188, 538, 54, 22, false);
             Card games = dashboard.Box(power, 0, 362, 1136, 292);
@@ -798,6 +801,7 @@ namespace LegionGo2Installer
             try { powerSettings = GamePowerSettings.Load(); }
             catch { powerSettings = new GamePowerSettings(); }
             cmbPowerIdle.SelectedItem = powerSettings.Idle;
+            cmbPowerPluggedIn.SelectedItem = powerSettings.PluggedIn;
             cmbPowerGaming.SelectedItem = powerSettings.Gaming;
             chkSteamGames.Checked = powerSettings.DetectSteam;
             foreach (string gamePath in powerSettings.Games) lstPowerGames.Items.Add(gamePath);
@@ -1254,7 +1258,7 @@ namespace LegionGo2Installer
             bool config = available && powerSession == null;
             btnPowerEnable.Enabled = config && (chkSteamGames.Checked || lstPowerGames.Items.Count != 0);
             btnPowerStop.Enabled = available && powerSession != null;
-            cmbPowerIdle.Enabled = cmbPowerGaming.Enabled = chkSteamGames.Enabled = lstPowerGames.Enabled = config;
+            cmbPowerIdle.Enabled = cmbPowerPluggedIn.Enabled = cmbPowerGaming.Enabled = chkSteamGames.Enabled = lstPowerGames.Enabled = config;
             btnPowerAdd.Enabled = config;
             btnPowerRemove.Enabled = config && lstPowerGames.SelectedIndex >= 0;
             btnPowerEnable.BackColor = btnPowerEnable.Enabled ? UI.Accent : UI.CardBorder;
@@ -1266,6 +1270,7 @@ namespace LegionGo2Installer
         void SavePowerSettings()
         {
             powerSettings.Idle = (LegionThermalMode)cmbPowerIdle.SelectedItem;
+            powerSettings.PluggedIn = (LegionThermalMode)cmbPowerPluggedIn.SelectedItem;
             powerSettings.Gaming = (LegionThermalMode)cmbPowerGaming.SelectedItem;
             powerSettings.DetectSteam = chkSteamGames.Checked;
             powerSettings.Games.Clear();
@@ -1503,7 +1508,7 @@ namespace LegionGo2Installer
                     ShowTrayNotification("Automatic Power Mode paused", "Open the tray icon to review the reason.", ToolTipIcon.Warning);
                 return;
             }
-            lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " +
+            lblPowerStatus.Text = "Monitoring | " + powerSession.LastObserved + " | " + powerSession.PowerSourceInfo + " | " +
                 (powerSession.Game == null ? "No game | " + powerSession.DetectionInfo : "Game: " + powerSession.Game);
             lblPowerStatus.ForeColor = UI.Good;
             RefreshPowerTray();
@@ -1514,7 +1519,7 @@ namespace LegionGo2Installer
             if (powerSession != null || powerBusy || powerStartupBusy || running || downloadingApp || displayFixBusy ||
                 !btnPowerEnable.Enabled) return;
             if (!startup && MessageBox.Show(this, "Enable automatic Lenovo thermal mode switching for this session?\n\n"
-                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every second and switches as soon as one is detected, returns to your selected desktop mode after 12 seconds without a game, "
+                + "The tool uses only built-in Quiet, Balanced and Performance modes. It checks running games every second and switches as soon as one is detected, returns after 12 seconds without a game to the desktop preset for the current power source (battery or plugged in), responds to power-source changes while on the desktop, "
                 + "and restores the original mode when stopped. Automatic detection uses game libraries and foreground fullscreen/borderless windows; it may miss some games or detect other fullscreen apps. If you manually change modes (including via Legion Space), monitoring pauses. Closing or minimizing the window keeps the app in the system tray. Use Exit & restore to quit. "
                 + "This is an experimental feature and does not change Windows power plans or custom fan settings.",
                 "Automatic Power Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
@@ -1659,6 +1664,7 @@ namespace LegionGo2Installer
             };
             lstPowerGames.SelectedIndexChanged += delegate { UpdatePowerControls(); };
             cmbPowerIdle.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
+            cmbPowerPluggedIn.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             cmbPowerGaming.SelectedIndexChanged += delegate { SavePowerSettingsFromUi(); };
             chkSteamGames.CheckedChanged += delegate { SavePowerSettingsFromUi(); };
             chkPowerStartup.CheckedChanged += async delegate { await ChangePowerStartupAsync(chkPowerStartup.Checked); };
