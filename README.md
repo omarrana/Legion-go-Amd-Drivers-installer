@@ -13,9 +13,10 @@ The application wraps an embedded PowerShell script and provides installation pr
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
-## What's new in v1.0.7 (in development)
+## What's new in v1.0.7
 
 - **USB4 Windows boot fix (experimental):** a separate opt-in control in the eGPU view for handhelds using an external USB4 Windows SSD. Saves original driver startup settings before applying the community workaround, provides a restore action, and asks before restarting Windows.
+- **NVIDIA eGPU Code 43 fix (experimental):** detect and select a connected NVIDIA display adapter, apply the per-adapter registry workaround, or restore its saved value.
 - Existing AMD driver updates, in-place application updates and the eGPU display helper are unchanged.
 
 ## What's new in v1.0.6
@@ -104,6 +105,16 @@ In **eGPU fix**, the **USB4 Windows boot fix** card is separate from the AMD ful
 If an operation fails, the app attempts rollback and retains its saved recovery data. Do not restart after an incomplete rollback until the configuration is reviewed. The recovery file contains the exact original registry values for the same installation/control set; it must not be imported into a different Windows installation or recovery environment without correctly targeting the original SYSTEM hive. Seek assistance if Windows cannot boot.
 
 Credit: the supplied registry workaround references [Fourtii, rahlquist, nando4 and AMZMA, eGPU.io external USB4 Windows boot guide](https://egpu.io/forums/expresscard-mpcie-m-2-adapters/guide-how-to-boot-win11-from-an-external-usb4-drive/). The implementation integrates the six settings from that supplied file with backup and restore logic; real-device USB4 boot testing is still needed.
+
+## NVIDIA eGPU Code 43 fix (experimental)
+
+Under **eGPU fix**, open **NVIDIA Code 43**. The app scans for present PCI NVIDIA display adapters with an installed NVIDIA driver, shows the Windows device error code, and requires you to select and confirm your external GPU. The app cannot reliably distinguish external from internal GPUs on every interface.
+
+- **Apply Code 43 fix** is available only for a selected NVIDIA adapter currently reporting Code 43, when the registry value is absent or zero and no backup is present. It saves the original setting and writes DWORD `RM1774520=1` to that adapter's own display-driver registry key under `HKLM\SYSTEM\CurrentControlSet\Control\Class`. Restart Windows, then rescan or check Device Manager.
+- **Restore original value** is available when the saved backup matches the current device and driver installation, even if Code 43 has cleared. It restores the original DWORD or removes the newly created value if it was absent. It preserves later edits. If the driver changed, the device disconnected, or the backup does not match, the tool will not guess or overwrite settings.
+- This is an undocumented community workaround, not a universal or official NVIDIA fix. Code 43 may indicate an actual hardware, power, cable or driver fault. No NVIDIA driver files, security settings, or other adapter settings are modified. Create a system restore point beforehand.
+
+Credit: [nando4's community NVIDIA Error 43 fixer](https://egpu.io/nvidia-error43-fixer) and [documentation of the registry value](https://github.com/AleCyriaco/nvidia-error43-fix). The app implements its own targeted C# registry handling and does not bundle or redistribute either script. Real-device validation is still required.
 
 ## Automatic Updates
 

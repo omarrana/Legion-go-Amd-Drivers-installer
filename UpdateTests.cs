@@ -43,7 +43,7 @@ namespace LegionGo2Installer
                 Rectangle page = SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 654), scale);
                 AssertSeparated(sections, canvas, scale);
                 AssertSeparated(installCards, page, scale);
-                AssertSeparated(new[] { new Rectangle(0, 0, 1136, 49), new Rectangle(0, 49, 1136, 31),
+                AssertSeparated(new[] { new Rectangle(0, 0, 540, 49), new Rectangle(588, 2, 258, 46), new Rectangle(858, 2, 278, 46), new Rectangle(0, 49, 1136, 31),
                     new Rectangle(0, 92, 1136, 300), new Rectangle(0, 406, 1136, 248) }, page, scale);
                 AssertSeparated(new[] { new Rectangle(24, 10, 1088, 39), new Rectangle(24, 53, 1088, 32),
                     new Rectangle(24, 87, 1088, 32), new Rectangle(24, 123, 1088, 58),
@@ -54,6 +54,15 @@ namespace LegionGo2Installer
                     new Rectangle(24, 92, 1088, 58), new Rectangle(24, 154, 538, 54),
                     new Rectangle(574, 154, 538, 54), new Rectangle(24, 212, 1088, 26) },
                     SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 248), scale), scale);
+                AssertSeparated(new[] { new Rectangle(0, 0, 540, 49), new Rectangle(588, 2, 258, 46),
+                    new Rectangle(858, 2, 278, 46), new Rectangle(0, 49, 1136, 31),
+                    new Rectangle(0, 92, 1136, 562) }, page, scale);
+                AssertSeparated(new[] { new Rectangle(24, 12, 1088, 47), new Rectangle(24, 66, 1088, 63),
+                    new Rectangle(24, 138, 1088, 34), new Rectangle(24, 180, 810, 56),
+                    new Rectangle(850, 180, 262, 56), new Rectangle(24, 246, 1088, 59),
+                    new Rectangle(24, 316, 1088, 49), new Rectangle(24, 378, 538, 60),
+                    new Rectangle(574, 378, 538, 60), new Rectangle(24, 451, 1088, 91) },
+                    SurfaceGeometry.Rect(new Rectangle(0, 0, 1136, 562), scale), scale);
                 Rectangle action = SurfaceGeometry.Rect(new Rectangle(1030, 14, 336, 64), scale);
                 Assert(action.Width > 100 && action.Height > 20, "Primary button must remain accessible.");
                 Console.WriteLine("Layout " + screen.Width + "x" + screen.Height + ": " +
@@ -226,10 +235,51 @@ namespace LegionGo2Installer
             Console.WriteLine("USB4 boot allow-list, mixed values, no-op, preflight, rollback and restore tests passed (in-memory).");
         }
 
+        static void TestNvidiaCode43()
+        {
+            // Pure selector, eligibility and restore tests; no real machine registry writes.
+            string cls = NvidiaCode43Manager.DisplayClass;
+            string id = @"PCI\VEN_10DE&DEV_2820&SUBSYS_000010DE&REV_A1\4&12345&0&0010";
+            Assert(NvidiaCode43Manager.IsNvidiaDisplay(id, cls), "NVIDIA PCI display adapter must match.");
+            Assert(!NvidiaCode43Manager.IsNvidiaDisplay(id.Replace("10DE", "1002"), cls), "AMD must not match.");
+            Assert(!NvidiaCode43Manager.IsNvidiaDisplay(id, "{4d36e96c-e325-11ce-bfc1-08002be10318}"), "Audio class must not match.");
+            Assert(!NvidiaCode43Manager.IsNvidiaDisplay(id + @"\Other", cls), "Unexpected device suffix must not match.");
+            string key = cls + @"\0002";
+            Assert(NvidiaCode43Manager.IsDisplayDriverKey(key), "Display class numbered driver key must match.");
+            Assert(!NvidiaCode43Manager.IsDisplayDriverKey(key + @"\Extra"), "Nested driver key must not match.");
+            Assert(!NvidiaCode43Manager.IsDisplayDriverKey(@"SYSTEM\Other\0002"), "Unrelated key must not match.");
+            var a = new NvidiaCode43Manager.Adapter { Id = id, DriverKey = key, Version = "1.2.3.4", Inf = "oem2.inf" };
+            var b = new NvidiaCode43Manager.Adapter { Id = id, DriverKey = key, Version = "1.2.3.4", Inf = "oem2.inf" };
+            Assert(NvidiaCode43Manager.SameInstallation(a, b), "Same device and driver must match.");
+            b.Version = "2.0.0.0";
+            Assert(!NvidiaCode43Manager.SameInstallation(a, b), "Reinstalled driver must not match stale backup.");
+            var state = new NvidiaCode43Manager.State();
+            Assert(NvidiaCode43Manager.CanApply(43, state), "Missing value on Code 43 GPU is eligible.");
+            Assert(!NvidiaCode43Manager.CanApply(0, state), "Healthy GPU must not be changed.");
+            Assert(!NvidiaCode43Manager.CanApply(22, state), "Other errors must not be changed.");
+            state.Value = 1;
+            Assert(!NvidiaCode43Manager.CanApply(43, state), "Preexisting fix must not be changed.");
+            Assert(!NvidiaCode43Manager.CanRestore(state), "No backup means no restore.");
+            state.Value = 2;
+            Assert(!NvidiaCode43Manager.CanApply(43, state), "Unexpected DWORD must not be overwritten.");
+            state.Value = 0;
+            Assert(NvidiaCode43Manager.CanApply(43, state), "DWORD zero is eligible.");
+            state.HasBackup = true;
+            Assert(!NvidiaCode43Manager.CanApply(43, state), "Backup must not be overwritten.");
+            Assert(!NvidiaCode43Manager.CanRestore(state), "Stale backup must not restore.");
+            state.BackupMatches = true;
+            Assert(NvidiaCode43Manager.CanRestore(state), "Matching backup permits restore.");
+            Assert(NvidiaCode43Manager.RestoreTarget(1, null) == null, "Restore must delete originally absent value.");
+            Assert(NvidiaCode43Manager.RestoreTarget(1, 0) == 0, "Restore must reproduce original zero.");
+            Assert(NvidiaCode43Manager.RestoreTarget(2, 0) == 2, "Later edit must be preserved.");
+            Console.WriteLine("NVIDIA Code 43 device/key selection, eligibility and restore tests passed (in-memory).");
+        }
+
         static void Main()
         {
             TestLayout();
             TestUsb4BootFix();
+            TestNvidiaCode43();
             TestInPlaceUpdate();
             var stores = DriverUpdate.ParseStoreVersions(
                 "<p>Windows Driver Store Version 32.0.32031.5009</p><p>Windows&nbsp;Driver Store Version: <b>32.0.21045.35002</b></p>" +

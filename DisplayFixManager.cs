@@ -1,5 +1,8 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
+using System.Management;
+using System.Text.RegularExpressions;
 using System.IO;
 using System.Reflection;
 using System.Security;
@@ -581,6 +584,223 @@ namespace LegionGo2Installer
                 k.Flush();
             }
             return changed;
+        }
+    }
+
+    // Independently implemented community NVIDIA Code 43 workaround.
+    // Reference: https://egpu.io/nvidia-error43-fixer
+    // Changes one undocumented driver DWORD only, on an explicitly selected
+    // present NVIDIA display adapter. Does not install or redistribute a script.
+    internal static class NvidiaCode43Manager
+    {
+        internal const string ValueName = "RM1774520";
+        internal const string DisplayClass = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+        private const string ClassRoot = @"SYSTEM\CurrentControlSet\Control\Class\";
+        private const string EnumRoot = @"SYSTEM\CurrentControlSet\Enum\";
+        private const string BackupRoot = @"SOFTWARE\LegionGoAMDDriverToolkit\NvidiaCode43\";
+
+        internal sealed class Adapter
+        {
+            internal string Id, Name, DriverKey, Version, Inf;
+            internal int Error;
+            public override string ToString()
+            {
+                return Name + " (Code " + Error + ")";
+            }
+        }
+
+        internal sealed class State
+        {
+            internal int? Value, Original;
+            internal bool HasBackup, BackupMatches;
+        }
+
+        internal static bool IsNvidiaDisplay(string id, string classGuid)
+        {
+            return string.Equals(classGuid, DisplayClass, StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(id) &&
+                Regex.IsMatch(id, @"^PCI\\VEN_10DE&DEV_[0-9A-F]{4}(?:&[A-Z0-9_]+)*\\[A-Z0-9&_]+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        internal static bool IsDisplayDriverKey(string key)
+        {
+            return key != null && Regex.IsMatch(key, "^" + Regex.Escape(DisplayClass) + @"\\[0-9]{4}$",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        internal static List<Adapter> Detect()
+        {
+            var result = new List<Adapter>();
+            using (var search = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, ClassGuid, Present, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ClassGuid = '" + DisplayClass + "'"))
+            using (var rows = search.Get())
+            {
+                foreach (ManagementObject row in rows)
+                using (row)
+                {
+                    string id = row["PNPDeviceID"] as string;
+                    if (!(row["Present"] is bool) || !(bool)row["Present"] ||
+                        !IsNvidiaDisplay(id, row["ClassGuid"] as string) || row["ConfigManagerErrorCode"] == null) continue;
+                    using (RegistryKey device = Registry.LocalMachine.OpenSubKey(EnumRoot + id))
+                    {
+                        if (device == null || !Same(device.GetValue("Service") as string, "nvlddmkm")) continue;
+                        string driver = device.GetValue("Driver") as string;
+                        if (!IsDisplayDriverKey(driver)) continue;
+                        using (RegistryKey key = Registry.LocalMachine.OpenSubKey(ClassRoot + driver))
+                        {
+                            if (key == null) continue;
+                            string version = key.GetValue("DriverVersion") as string;
+                            string inf = key.GetValue("InfPath") as string;
+                            if (string.IsNullOrWhiteSpace(version) || string.IsNullOrWhiteSpace(inf)) continue;
+                            result.Add(new Adapter { Id = id, Name = row["Name"] as string ?? id,
+                                Error = Convert.ToInt32(row["ConfigManagerErrorCode"]), DriverKey = driver,
+                                Version = version, Inf = inf });
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
+        static bool Same(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+        internal static bool SameInstallation(Adapter a, Adapter b)
+        {
+            return a != null && b != null && Same(a.Id, b.Id) && Same(a.DriverKey, b.DriverKey) &&
+                Same(a.Version, b.Version) && Same(a.Inf, b.Inf);
+        }
+
+        static Adapter Recheck(Adapter selected)
+        {
+            if (selected == null || !IsDisplayDriverKey(selected.DriverKey) || !IsNvidiaDisplay(selected.Id, DisplayClass))
+                throw new InvalidOperationException("Invalid display adapter selection.");
+            foreach (Adapter current in Detect())
+                if (SameInstallation(selected, current)) return current;
+            throw new InvalidOperationException("Adapter disconnected or its driver changed. Scan again.");
+        }
+
+        static string BackupPath(Adapter a)
+        {
+            if (!IsDisplayDriverKey(a.DriverKey)) throw new InvalidOperationException("Invalid display driver key.");
+            return BackupRoot + a.DriverKey.Substring(a.DriverKey.Length - 4);
+        }
+
+        static RegistryKey OpenDriver(Adapter a, bool writable)
+        {
+            if (!IsDisplayDriverKey(a.DriverKey) || !IsNvidiaDisplay(a.Id, DisplayClass))
+                throw new InvalidOperationException("Invalid display adapter selection.");
+            using (RegistryKey dev = Registry.LocalMachine.OpenSubKey(EnumRoot + a.Id))
+            {
+                if (dev == null || !Same(dev.GetValue("Service") as string, "nvlddmkm") ||
+                    !Same(dev.GetValue("Driver") as string, a.DriverKey))
+                    throw new InvalidOperationException("Adapter driver mapping changed. Scan again.");
+            }
+            RegistryKey key = Registry.LocalMachine.OpenSubKey(ClassRoot + a.DriverKey, writable);
+            if (key == null) throw new InvalidOperationException("Driver key is missing.");
+            if (!Same(key.GetValue("DriverVersion") as string, a.Version) || !Same(key.GetValue("InfPath") as string, a.Inf))
+            {
+                key.Dispose();
+                throw new InvalidOperationException("Driver changed. Scan again.");
+            }
+            return key;
+        }
+
+        static int? ReadValue(RegistryKey key)
+        {
+            object value = key.GetValue(ValueName);
+            if (value == null) return null;
+            if (!(value is int) || key.GetValueKind(ValueName) != RegistryValueKind.DWord)
+                throw new InvalidOperationException(ValueName + " is not a DWORD; it was left unchanged.");
+            return (int)value;
+        }
+
+        static State ReadState(Adapter a, RegistryKey driver)
+        {
+            var state = new State { Value = ReadValue(driver) };
+            using (RegistryKey backup = Registry.LocalMachine.OpenSubKey(BackupPath(a)))
+            {
+                if (backup == null) return state;
+                state.HasBackup = true;
+                object kind = backup.GetValue("OriginalKind");
+                object original = backup.GetValue("OriginalValue");
+                state.BackupMatches = Same(backup.GetValue("Device") as string, a.Id) &&
+                    Same(backup.GetValue("DriverVersion") as string, a.Version) &&
+                    Same(backup.GetValue("InfPath") as string, a.Inf) &&
+                    kind is int && ((int)kind == 0 || ((int)kind == 1 && original is int));
+                if (state.BackupMatches && (int)kind == 1) state.Original = (int)original;
+            }
+            return state;
+        }
+
+        internal static State ReadState(Adapter selected)
+        {
+            Adapter a = Recheck(selected);
+            using (RegistryKey key = OpenDriver(a, false)) return ReadState(a, key);
+        }
+
+        internal static bool CanApply(int error, State state)
+        {
+            return error == 43 && state != null && (state.Value == null || state.Value == 0) && !state.HasBackup;
+        }
+
+        internal static bool CanRestore(State state)
+        {
+            return state != null && state.HasBackup && state.BackupMatches;
+        }
+
+        // A later external edit must not be overwritten on restore.
+        internal static int? RestoreTarget(int? current, int? original)
+        {
+            return current == 1 ? original : current;
+        }
+
+        static void SetValue(RegistryKey driver, int? expected, int? desired)
+        {
+            if (ReadValue(driver) != expected)
+                throw new InvalidOperationException("Registry value changed during the operation. Scan again.");
+            if (expected == desired) return;
+            if (desired.HasValue) driver.SetValue(ValueName, desired.Value, RegistryValueKind.DWord);
+            else driver.DeleteValue(ValueName, false);
+            driver.Flush();
+            if (ReadValue(driver) != desired) throw new InvalidOperationException("Registry verification failed. Backup retained.");
+        }
+
+        internal static bool Apply(Adapter selected)
+        {
+            Adapter a = Recheck(selected);
+            using (RegistryKey driver = OpenDriver(a, true))
+            {
+                State state = ReadState(a, driver);
+                if (!CanApply(a.Error, state))
+                    throw new InvalidOperationException("Only a present NVIDIA adapter with Code 43 and no existing fix or backup is eligible.");
+                // Persist original value before writing; if anything fails, keep backup
+                // for explicit restore rather than guessing an original value.
+                using (RegistryKey backup = Registry.LocalMachine.CreateSubKey(BackupPath(a)))
+                {
+                    if (backup.ValueCount != 0) throw new InvalidOperationException("An existing backup must not be overwritten.");
+                    backup.SetValue("Device", a.Id, RegistryValueKind.String);
+                    backup.SetValue("DriverVersion", a.Version, RegistryValueKind.String);
+                    backup.SetValue("InfPath", a.Inf, RegistryValueKind.String);
+                    if (state.Value.HasValue) backup.SetValue("OriginalValue", state.Value.Value, RegistryValueKind.DWord);
+                    backup.SetValue("OriginalKind", state.Value.HasValue ? 1 : 0, RegistryValueKind.DWord);
+                    backup.Flush();
+                }
+                SetValue(driver, state.Value, 1);
+                return true;
+            }
+        }
+
+        internal static bool Restore(Adapter selected)
+        {
+            Adapter a = Recheck(selected);
+            using (RegistryKey driver = OpenDriver(a, true))
+            {
+                State state = ReadState(a, driver);
+                if (!CanRestore(state)) throw new InvalidOperationException("No matching original registry backup. No changes were made.");
+                int? target = RestoreTarget(state.Value, state.Original);
+                SetValue(driver, state.Value, target);
+                Registry.LocalMachine.DeleteSubKey(BackupPath(a), true);
+                return target != state.Value;
+            }
         }
     }
 }

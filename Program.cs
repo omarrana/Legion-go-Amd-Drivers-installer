@@ -482,6 +482,13 @@ namespace LegionGo2Installer
         Button btnCheckUpdates, btnDriverUpdate, btnAppUpdate;
         Button btnDisplayFixAuto, btnDisplayFixDisable, btnUsb4Enable, btnUsb4Restore;
         Label lblUsb4State, lblUsb4Result;
+        Card amdFixCard, usb4FixCard, nvidiaFixCard;
+        Button btnAmdUsbTab, btnNvidiaTab, btnNvidiaScan, btnNvidiaApply, btnNvidiaRestore;
+        ComboBox cmbNvidiaAdapter;
+        Label lblNvidiaState, lblNvidiaId, lblNvidiaResult;
+        NvidiaCode43Manager.State nvidiaState;
+        bool nvidiaView;
+
         Usb4BootFixManager.State usb4State;
         Label lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult;
         DisplayFixManager.State displayFixState;
@@ -596,7 +603,7 @@ namespace LegionGo2Installer
             {
                 int index = i;
                 Button b = dashboard.Button(rail, names[i], 15, 80 + i * 75, 203, 61, 24, false);
-                b.Click += async delegate { SelectPage(index); if (index == 3) await RefreshDisplayFixAsync(); };
+                b.Click += async delegate { SelectPage(index); if (index == 3) { if (nvidiaView) await ScanNvidiaAsync(); else await RefreshDisplayFixAsync(); } };
                 navButtons[i] = b;
             }
             dashboard.Label(rail, "UPDATE STATUS", 19, 399, 198, 30, 18, UI.Muted, true);
@@ -689,9 +696,11 @@ namespace LegionGo2Installer
             dashboard.Put(console, log, 20, 18, 1096, 522, 21, false, "Consolas");
 
             Panel displayFix = pages[3];
-            dashboard.Label(displayFix, "eGPU && USB4 fixes", 0, 0, 1136, 49, 37, UI.Fg, true);
-            dashboard.Label(displayFix, "Optional workarounds for fullscreen freezes and external Windows boot.", 0, 49, 1136, 31, 22, UI.Muted, false);
-            Card helper = dashboard.Box(displayFix, 0, 92, 1136, 300);
+            dashboard.Label(displayFix, "eGPU && USB4 fixes", 0, 0, 540, 49, 37, UI.Fg, true);
+            btnAmdUsbTab = dashboard.Button(displayFix, "AMD / USB4", 588, 2, 258, 46, 22, true);
+            btnNvidiaTab = dashboard.Button(displayFix, "NVIDIA Code 43", 858, 2, 278, 46, 22, false);
+            dashboard.Label(displayFix, "Optional workarounds for display, GPU detection and external Windows boot.", 0, 49, 1136, 31, 22, UI.Muted, false);
+            Card helper = amdFixCard = dashboard.Box(displayFix, 0, 92, 1136, 300);
             dashboard.Label(helper, "AMD eGPU internal display", 24, 10, 1088, 39, 29, UI.Fg, true);
             lblDisplayFixState = dashboard.Label(helper, "Status: open this view to check", 24, 53, 1088, 32, 22, UI.Accent2, true);
             lblDisplayFixMpo = dashboard.Label(helper, "MPO configuration: checking", 24, 87, 1088, 32, 21, UI.Accent2, true);
@@ -700,13 +709,28 @@ namespace LegionGo2Installer
             btnDisplayFixDisable = dashboard.Button(helper, "Disable and restore", 574, 185, 538, 54, 22, false);
             lblDisplayFixResult = dashboard.Label(helper, "Experimental workaround; tested prototype on Go 2 + RX 9070 XT. No game injection.", 24, 245, 1088, 43, 19, UI.Muted, false);
 
-            Card usb4 = dashboard.Box(displayFix, 0, 406, 1136, 248);
+            Card usb4 = usb4FixCard = dashboard.Box(displayFix, 0, 406, 1136, 248);
             dashboard.Label(usb4, "USB4 Windows boot fix", 24, 10, 1088, 39, 29, UI.Fg, true);
             lblUsb4State = dashboard.Label(usb4, "Status: checking Windows drivers", 24, 53, 1088, 36, 22, UI.Accent2, true);
             dashboard.Label(usb4, "For Windows on an external USB4 SSD. Backs up six driver startup values before changing them. Experimental: have recovery media. Restart required after changes.", 24, 92, 1088, 58, 21, UI.Muted, false);
             btnUsb4Enable = dashboard.Button(usb4, "Enable USB4 boot fix", 24, 154, 538, 54, 22, true);
             btnUsb4Restore = dashboard.Button(usb4, "Disable and restore", 574, 154, 538, 54, 22, false);
             lblUsb4Result = dashboard.Label(usb4, "Applies to this running Windows installation only.", 24, 212, 1088, 26, 19, UI.Muted, false);
+
+            nvidiaFixCard = dashboard.Box(displayFix, 0, 92, 1136, 562);
+            dashboard.Label(nvidiaFixCard, "NVIDIA eGPU Code 43 registry fix", 24, 12, 1088, 47, 29, UI.Fg, true);
+            dashboard.Label(nvidiaFixCard, "Experimental community workaround. Select the external NVIDIA adapter reporting Code 43. The original driver value is backed up.", 24, 66, 1088, 63, 22, UI.Muted, false);
+            dashboard.Label(nvidiaFixCard, "Connected NVIDIA display adapters", 24, 138, 1088, 34, 22, UI.Fg, true);
+            cmbNvidiaAdapter = new ComboBox { AccessibleName = "Select NVIDIA external display adapter" };
+            ScaledSurface.StyleCombo(cmbNvidiaAdapter);
+            dashboard.Put(nvidiaFixCard, cmbNvidiaAdapter, 24, 180, 810, 56, 23, true);
+            btnNvidiaScan = dashboard.Button(nvidiaFixCard, "Scan", 850, 180, 262, 56, 22, false);
+            lblNvidiaId = dashboard.Label(nvidiaFixCard, "Scan to identify the adapter and driver.", 24, 246, 1088, 59, 20, UI.Muted, false);
+            lblNvidiaState = dashboard.Label(nvidiaFixCard, "Status: not scanned", 24, 316, 1088, 49, 23, UI.Accent2, true);
+            btnNvidiaApply = dashboard.Button(nvidiaFixCard, "Apply Code 43 fix", 24, 378, 538, 60, 23, true);
+            btnNvidiaRestore = dashboard.Button(nvidiaFixCard, "Restore original value", 574, 378, 538, 60, 23, false);
+            lblNvidiaResult = dashboard.Label(nvidiaFixCard, "The setting is not an official NVIDIA fix and may not resolve a hardware or driver fault. Restart Windows after changes.", 24, 451, 1088, 91, 22, UI.Muted, false);
+            nvidiaFixCard.Visible = false;
 
             Card footer = dashboard.Box(root, 24, 786, 1388, 92);
             lblStep = dashboard.Label(footer, "Waiting to start", 22, 7, 651, 36, 22, UI.Fg, true);
@@ -763,7 +787,7 @@ namespace LegionGo2Installer
             detailTips.ReshowDelay = 100;
             detailTips.SetToolTip(btnDonate, "Optional support via PayPal (opens your browser).");
             foreach (Label label in new[] { lblDevCap, lblDevHint, lblHint, lblModeInfo, lblDriverVersion,
-                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result })
+                lblDriverUpdate, lblAppUpdate, lblInstalledSummary, lblStep, lblDisplayFixState, lblDisplayFixMpo, lblDisplayFixResult, lblUsb4State, lblUsb4Result, lblNvidiaState, lblNvidiaId, lblNvidiaResult })
             {
                 Label item = label;
                 detailTips.SetToolTip(item, item.Text);
@@ -790,6 +814,16 @@ namespace LegionGo2Installer
             btnUsb4Restore.Enabled = available && usb4Known && usb4State.HasBackup;
             btnUsb4Enable.BackColor = btnUsb4Enable.Enabled ? UI.Accent : UI.CardBorder;
             btnUsb4Restore.BackColor = btnUsb4Restore.Enabled ? UI.Btn2 : UI.CardBorder;
+            var adapter = cmbNvidiaAdapter.SelectedItem as NvidiaCode43Manager.Adapter;
+            btnNvidiaTab.Enabled = btnAmdUsbTab.Enabled = available;
+            btnNvidiaTab.BackColor = nvidiaView ? UI.Accent : UI.Btn2;
+            btnAmdUsbTab.BackColor = nvidiaView ? UI.Btn2 : UI.Accent;
+            btnNvidiaScan.Enabled = available;
+            cmbNvidiaAdapter.Enabled = available && cmbNvidiaAdapter.Items.Count > 0;
+            btnNvidiaApply.Enabled = available && adapter != null && NvidiaCode43Manager.CanApply(adapter.Error, nvidiaState);
+            btnNvidiaRestore.Enabled = available && adapter != null && NvidiaCode43Manager.CanRestore(nvidiaState);
+            btnNvidiaApply.BackColor = btnNvidiaApply.Enabled ? UI.Accent : UI.CardBorder;
+            btnNvidiaRestore.BackColor = btnNvidiaRestore.Enabled ? UI.Btn2 : UI.CardBorder;
         }
 
         void ShowDisplayFixState()
@@ -1030,6 +1064,119 @@ namespace LegionGo2Installer
             if (succeeded && changed) PromptRestart("USB4 boot settings");
         }
 
+        async Task OpenNvidiaViewAsync(bool show)
+        {
+            if (displayFixBusy || running || downloadingApp) return;
+            nvidiaView = show;
+            amdFixCard.Visible = usb4FixCard.Visible = !show;
+            nvidiaFixCard.Visible = show;
+            if (show) nvidiaFixCard.BringToFront();
+            UpdateUi();
+            if (show) await ScanNvidiaAsync();
+            else await RefreshDisplayFixAsync();
+        }
+
+        async Task ScanNvidiaAsync()
+        {
+            if (displayFixBusy || running || downloadingApp) return;
+            displayFixBusy = true;
+            nvidiaState = null;
+            lblNvidiaState.Text = "Scanning connected NVIDIA adapters...";
+            lblNvidiaState.ForeColor = UI.Muted;
+            UpdateUi();
+            try
+            {
+                var old = cmbNvidiaAdapter.SelectedItem as NvidiaCode43Manager.Adapter;
+                var found = await Task.Run(delegate { return NvidiaCode43Manager.Detect(); });
+                cmbNvidiaAdapter.Items.Clear();
+                int selected = -1;
+                foreach (var adapter in found)
+                {
+                    int i = cmbNvidiaAdapter.Items.Add(adapter);
+                    if (NvidiaCode43Manager.SameInstallation(old, adapter)) selected = i;
+                }
+                // Automatically select only when exactly one GPU is available.
+                if (selected < 0 && found.Count == 1) selected = 0;
+                cmbNvidiaAdapter.SelectedIndex = selected;
+                await ReadNvidiaSelectionAsync();
+            }
+            catch (Exception ex)
+            {
+                cmbNvidiaAdapter.Items.Clear();
+                nvidiaState = null;
+                lblNvidiaState.Text = "Scan failed: " + ex.Message;
+                lblNvidiaState.ForeColor = UI.Bad;
+            }
+            finally { displayFixBusy = false; UpdateUi(); }
+        }
+
+        async Task ReadNvidiaSelectionAsync()
+        {
+            nvidiaState = null;
+            var a = cmbNvidiaAdapter.SelectedItem as NvidiaCode43Manager.Adapter;
+            lblNvidiaId.Text = a == null ? "Choose an external NVIDIA adapter from the list." :
+                a.Id + " | Driver " + a.Version;
+            if (a == null)
+            {
+                lblNvidiaState.Text = cmbNvidiaAdapter.Items.Count == 0 ? "No connected NVIDIA GPU with an installed NVIDIA driver." : "Select your external GPU.";
+                lblNvidiaState.ForeColor = UI.Muted;
+                return;
+            }
+            try
+            {
+                nvidiaState = await Task.Run(delegate { return NvidiaCode43Manager.ReadState(a); });
+                var state = nvidiaState;
+                string status = state.Value == 1
+                    ? (state.HasBackup ? "Registry fix applied" : "Registry fix already present (no app backup)")
+                    : "Registry fix not applied";
+                if (state.HasBackup && !state.BackupMatches) status = "Backup belongs to a different driver installation";
+                else if (state.HasBackup && state.Value != 1) status = "Saved backup available";
+                else if (state.Value.HasValue && state.Value != 0 && state.Value != 1) status = "Unexpected registry value; left unchanged";
+                lblNvidiaState.Text = "Device Code " + a.Error + " | " + status;
+                lblNvidiaState.ForeColor = a.Error == 0 ? UI.Good : UI.Warn;
+            }
+            catch (Exception ex)
+            {
+                nvidiaState = null;
+                lblNvidiaState.Text = "Unavailable: " + ex.Message;
+                lblNvidiaState.ForeColor = UI.Warn;
+            }
+        }
+
+        async Task RunNvidiaFixAsync(bool apply)
+        {
+            if (displayFixBusy || running || downloadingApp ||
+                (apply ? !btnNvidiaApply.Enabled : !btnNvidiaRestore.Enabled)) return;
+            var a = cmbNvidiaAdapter.SelectedItem as NvidiaCode43Manager.Adapter;
+            if (a == null) return;
+            string prompt = a.Name + "\n" + a.Id + "\n\n" + (apply
+                ? "Confirm this is your external NVIDIA GPU. Set the undocumented driver value RM1774520 to DWORD 1? The original value will be backed up. This experimental workaround is not guaranteed to fix Code 43."
+                : "Restore the original saved NVIDIA driver value? If another program changed it, that later edit will be preserved.")
+                + "\n\nSave your work. Windows will need a restart if the setting changes.";
+            if (MessageBox.Show(this, prompt, "NVIDIA eGPU Code 43", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            displayFixBusy = true;
+            UpdateUi();
+            bool changed = false;
+            try
+            {
+                changed = await Task.Run(delegate { return apply ? NvidiaCode43Manager.Apply(a) : NvidiaCode43Manager.Restore(a); });
+                lblNvidiaResult.Text = changed ? (apply ? "Registry fix applied. Restart and check Device Manager." : "Original value restored. Restart Windows.") : "No registry change needed; later edits preserved.";
+                lblNvidiaResult.ForeColor = UI.Good;
+                AppendLog(lblNvidiaResult.Text, UI.Good);
+            }
+            catch (Exception ex)
+            {
+                lblNvidiaResult.Text = "NVIDIA fix: " + ex.Message;
+                lblNvidiaResult.ForeColor = UI.Bad;
+                AppendLog(lblNvidiaResult.Text, UI.Bad);
+                MessageBox.Show(this, lblNvidiaResult.Text, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { displayFixBusy = false; UpdateUi(); }
+            await ScanNvidiaAsync();
+            if (changed) PromptRestart("NVIDIA Code 43 registry change");
+        }
+
         void FitWindowToScreen()
         {
             if (WindowState != FormWindowState.Normal) return;
@@ -1060,6 +1207,19 @@ namespace LegionGo2Installer
             btnDisplayFixDisable.Click += async delegate { await DisableDisplayFixAsync(); };
             btnUsb4Enable.Click += async delegate { await RunUsb4FixAsync(true); };
             btnUsb4Restore.Click += async delegate { await RunUsb4FixAsync(false); };
+            btnAmdUsbTab.Click += async delegate { await OpenNvidiaViewAsync(false); };
+            btnNvidiaTab.Click += async delegate { await OpenNvidiaViewAsync(true); };
+            btnNvidiaScan.Click += async delegate { await ScanNvidiaAsync(); };
+            cmbNvidiaAdapter.SelectedIndexChanged += async delegate
+            {
+                if (displayFixBusy) return;
+                displayFixBusy = true;
+                UpdateUi();
+                try { await ReadNvidiaSelectionAsync(); }
+                finally { displayFixBusy = false; UpdateUi(); }
+            };
+            btnNvidiaApply.Click += async delegate { await RunNvidiaFixAsync(true); };
+            btnNvidiaRestore.Click += async delegate { await RunNvidiaFixAsync(false); };
             btnDonate.Click += delegate
             {
                 try
