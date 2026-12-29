@@ -1,82 +1,57 @@
-
 <p align="center">
   <img src="logo.png" alt="Legion Go Control Center logo" width="144">
 </p>
 
 # Legion Go Control Center
 
-An unofficial Windows control center for Lenovo Legion Go handhelds. It manages **official AMD Adrenalin drivers**, updates and the experimental **eGPU internal-display fix**, and addresses the **Code 43** error caused by the GPU missing from the driver's `amdgcf.dat` allow-list.
+An unofficial Windows utility for Lenovo Legion Go handhelds that brings AMD graphics driver management, automatic power profiles, eGPU workarounds and USB4 boot tools together in one touch-friendly application.
 
-Formerly Legion Go AMD Driver Installer. The repository URL and `LegionGo2-Installer.exe` filename remain unchanged for compatibility with existing updates.
+**[Download the latest release](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases/latest)** — available as a Windows installer or portable EXE.
 
-The application wraps an embedded PowerShell script and provides installation progress and live logging.
+Formerly Legion Go AMD Driver Installer. The original repository URL and portable executable name remain unchanged for update compatibility.
 
 If this project helped you, you can [buy me a coffee via PayPal](https://www.paypal.me/omarrana652).
 
-## What's new in v1.0.15
+## Features
 
-- **Native Lenovo Custom mode:** Battery / desktop, Plugged in / desktop and Gaming each offer Quiet, Balanced, Performance and Custom. Removed the separate Eco shortcut and the test-build wattage fields. Custom selects Lenovo's native thermal mode. All SPL/SPPT/FPPT and fan settings remain under Legion Space/firmware control; Control Center does not set, enforce or measure a wattage. Custom settings from the previous test build are not applied, and a former Eco selection becomes native Custom.
-- **Legion Space coexistence:** adjusting watts within Custom no longer pauses automatic switching; a deliberate change to a different thermal mode still pauses. If selecting Custom initializes Lenovo's default TDP, adjust the settings in Legion Space. The app does not claim that a particular wattage will persist.
-- Windows build and in-memory mode-policy tests are used to verify the app; actual firmware behavior depends on your device.
+### AMD graphics driver management
 
-## What's new in v1.0.14
+- Automatically detects the Legion Go model, GPU and installed AMD driver version.
+- Downloads official AMD Adrenalin installers directly from AMD and verifies their digital signatures.
+- Provides driver installation, GPU compatibility patches for applicable Code 43 errors, optional AMD Software installation, backup and restore, and live installation logs.
 
-- **Battery Eco mode (experimental):** choose **Eco (Custom)** in Battery / desktop. Configure Custom to 12 W on battery in Legion Space first. Control Center selects your saved Custom thermal profile (255); it does not write or verify a numeric power limit. Plugged-in and gaming choices remain the three factory presets. Unknown initial power source falls back to Quiet instead of Eco. Verify actual TDP and stability on your device.
-- **Remember automatic switching:** enable monitoring once in this version. Exit only keeps the current mode and remembers that monitoring should resume on the next launch, including after safe in-app updates. Stop & restore, Exit & restore and manual/hardware pauses clear that preference. The existing independent Start with Windows option is unchanged. Each new session captures the currently active mode as its restoration baseline.
+### Automatic power switching (experimental)
 
-## What's new in v1.0.13
+- Automatically selects a desktop profile based on whether the handheld is plugged in or running on battery, and a gaming profile when a game is detected.
+- Supports Quiet, Balanced, Performance and Lenovo's native Custom mode for all three profiles. Default profiles are Quiet on battery, Balanced when plugged in, and Performance for gaming.
+- Detects games using installed game libraries and fullscreen/borderless windows, with optional manual executable selection.
+- Runs in the system tray and can start with Windows. Respects manual thermal-mode changes and supports restoring the previous mode.
+- Custom mode uses the wattage and fan settings managed by Legion Space; the app does not set TDP limits or override fan settings. See [Automatic Power Mode](#automatic-power-mode-experimental).
 
-- **App update button reliability:** Update & Restart stays available while Automatic Power Mode is active, including during normal monitoring ticks. After user confirmation, the app verifies the download, waits for any in-flight power check, and safely stops/restores monitoring before replacing the executable. If a safe restore fails, the update is cancelled. Enable Automatic Power Mode again after the app restarts. Other elevated operations still take precedence.
-- **Exit only:** the tray menu also offers **Exit only (keep current mode)**. It quits without restoring the previous thermal preset, stops all in-app monitoring and preserves the sign-in startup preference.
+### eGPU tools (experimental)
 
-## What's new in v1.0.12
+- **AMD internal-display fix:** optional workaround for fullscreen freezes or black screens when gaming on the handheld's internal display with an AMD Radeon RX eGPU. Includes automatic adapter detection and reversible MPO settings.
+- **NVIDIA Code 43 fix:** scans and identifies NVIDIA adapters reporting Code 43, with a targeted registry workaround and restoration of the original setting.
+- Both tools are optional community workarounds, not guaranteed fixes. See the [AMD](#amd-egpu-internal-display-fix-experimental) and [NVIDIA](#nvidia-egpu-code-43-fix-experimental) instructions.
 
-- **USB4 Boot Protection without polling:** check when Windows Update logs a restart-required event, on ordinary shutdown/restart, when opening/enabling protection, and through **Check now**. A failed shutdown check attempts to warn using Windows' shutdown screen and lets the user cancel or continue. No automatic repair. Forced or maintenance shutdowns and updates during reboot can bypass protection.
+### USB4 Windows boot tools (experimental)
 
-## What's new in v1.0.11
+- Prepares the running Windows installation for the community USB4 external-SSD boot workaround, with original-value backup, restore and recovery guide.
+- Optional USB4 Boot Protection checks the required settings when Windows Update requests a restart, at ordinary shutdown/restart, and on demand. It warns if settings are reset and offers an explicit repair action; it does not block Windows updates or repair settings automatically.
+- See [USB4 Windows boot fix](#usb4-windows-boot-fix-experimental) for requirements and important recovery precautions.
 
-- **USB4 Boot Protection (opt-in):** monitor the six USB4 boot settings every five seconds while Control Center is running, including in the system tray. Warn if the patch is reset or cannot be verified; a separate, explicit **Repair USB4 patch** action preserves the original backup. The app checks again before requesting a Windows restart. Export a recovery guide for offline access. No automatic boot-registry writes, new services or startup tasks, and no Windows Update restrictions.
+### Driver and app updates
 
-## What's new in v1.0.10
+- Checks for AMD driver updates and stable Control Center releases on startup or by request.
+- Shows notifications for confirmed driver updates, current drivers and available app updates.
+- **Update & Restart** verifies and replaces the current application in place after confirmation, without creating an extra versioned executable. It safely handles active power monitoring.
 
-- **Automatic Power Mode reliability:** skip processes with missing or inaccessible executable-module information instead of pausing on a null reference. Unexpected failures still pause safely and the Activity log identifies the failing operation and exception.
-- **App update check:** retry GitHub DNS lookup once after five seconds at startup; if resolution still fails, show a clear connectivity message. Download and integrity verification are unchanged.
+### Windows installation and interface
 
-## What's new in v1.0.9
+- Handheld-friendly, scalable dashboard with large touch controls and dedicated Install, Updates, Activity, eGPU fix and Power mode pages.
+- Install through the Windows setup package with Start menu and optional desktop shortcuts, or run the portable EXE. The application is unsigned; keep Windows security protection enabled.
 
-- **Plugged-in and battery profiles:** Automatic Power Mode now has three configurable presets, defaulting to Quiet for desktop on battery, Balanced for desktop while plugged in, and Performance for gaming on either power source. AC changes are detected automatically; the existing game priority, cooldown, manual override protection and restore behavior remain.
-
-## What's new in v1.0.8
-
-- **App update notification:** a startup popup shows the installed and newer stable Control Center versions and offers to open Updates. When starting in the system tray, a Windows notification and tray menu item are used instead.
-
-- **Windows setup:** install to Program Files, with Start menu and optional desktop shortcuts and a standard Windows uninstaller. The portable EXE remains available.
-- **Automatic Power Mode (experimental):** switch the Lenovo firmware thermal preset on the first detected game (one-second polling), and return to the desktop preset after a 12-second cooldown. Intended for Legion Go 1 and Go 2.
-- **System tray:** close or minimize the window while monitoring to keep it running; double-click the tray icon to reopen, or choose **Exit & restore** to stop and quit.
-- **Start monitoring with Windows (opt-in):** launch the monitor at sign-in to the current Windows account from a protected Program Files installation. Uncheck to remove the task. When switching from an older portable copy, check the option and confirm moving its verified startup task to the installed executable.
-
-## What's new in v1.0.7
-
-- **USB4 Windows boot fix (experimental):** a separate opt-in control in the eGPU view for handhelds using an external USB4 Windows SSD. Saves original driver startup settings before applying the community workaround, provides a restore action, and asks before restarting Windows.
-- **NVIDIA eGPU Code 43 fix (experimental):** detect and select a connected NVIDIA display adapter, apply the per-adapter registry workaround, or restore its saved value.
-- Existing AMD driver updates, in-place application updates and the eGPU display helper are unchanged.
-
-## What's new in v1.0.6
-
-- **Buy me a coffee:** the optional PayPal support button is now visible on every page in the main sidebar.
-- **Update & Restart:** after confirmation, the portable application verifies the newer GitHub release, performs Windows attachment security checks, and replaces its own executable at its existing path.
-- The previous executable is retained temporarily as `.update-backup` and removed after the newer application starts. If replacement or restart fails, the previous version remains recoverable.
-- For v1.0.5 and earlier, upgrade once manually: close the old application and replace it with the v1.0.6 executable. The in-place updater takes effect for later releases.
-
-## What's new in v1.0.5
-
-- **New name and interface:** Legion Go Control Center, with a new logo and handheld-friendly dashboard.
-- **AMD driver notifications:** automatic startup checks show a popup when a confirmed newer driver is available or the installed driver is up to date.
-- **Experimental AMD eGPU display fix:** an opt-in automatic Radeon RX helper for internal-screen fullscreen freezes, with no always-on mode.
-- **One-click enable/disable:** the active configuration determines which button is available. Enable applies the MPO workaround and starts the helper; Disable and restore removes the helper and restores MPO.
-- **Restart prompts:** Windows restart confirmation appears only when the MPO registry setting changes.
-
-[Download the latest release](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases/latest).
+For version history and release notes, see [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases).
 
 ## Supported Devices
 
@@ -86,32 +61,18 @@ If this project helped you, you can [buy me a coffee via PayPal](https://www.pay
 | Legion Go (Z1 / Z1 Extreme) | Reported working |
 | Legion Go S (Z2 Go) | Untested |
 
-The device is automatically detected using the BIOS model and AMD GPU ID. Manual selection is also available.
-
-## Features
-
-- Automatic GPU and device detection.
-- Installed AMD graphics driver version detection.
-- Automatic AMD driver update checks with notifications for confirmed newer and current drivers.
-- Download official AMD Adrenalin installers.
-- Automatic GitHub application update checks.
-- AMD digital signature verification.
-- GPU compatibility patch to address Code 43.
-- Backup and restore functionality.
-- Optional AMD Software installation.
-- Live installation progress and logging.
-- Optional AMD eGPU internal-display freeze workaround (experimental).
+The device is automatically detected using the BIOS model and AMD GPU ID. Manual selection is also available. This table describes driver-management compatibility; Automatic Power Mode is limited to detected Legion Go 1 and Go 2 models. The experimental eGPU and USB4 tools may require individual hardware validation.
 
 ## Handheld-friendly interface
 
-Legion Go Control Center uses a graphite theme, red actions, cyan status labels, an original logo, larger touch controls, and separate **Install**, **Updates**, **Activity**, and **eGPU fix** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
+Legion Go Control Center uses a graphite theme, red actions, cyan status labels, an original logo, larger touch controls, and separate **Install**, **Updates**, **Activity**, **eGPU fix**, and **Power mode** views. The application opens maximized and scales the whole dashboard proportionally to the actual available window size rather than relying on fixed-height DPI-scaled rows. The progress bar and Install/Cancel actions stay visible. The AMD release picker uses the same scalable layout.
 
 ## Installation
 
 ### Recommended: Windows setup
 
 1. Download **LegionGo-Control-Center-Setup.exe** from [GitHub Releases](https://github.com/omarrana/Legion-go-Amd-Drivers-installer/releases). Run it and approve the Windows administrator prompt. Setup installs into the standard protected Program Files directory and creates a Start menu shortcut; the desktop shortcut is optional.
-2. Launch Legion Go Control Center from the Start menu or desktop. The driver management and eGPU settings are unchanged. Automatic Power Mode and sign-in startup are still opt-in in the Power mode view.
+2. Launch Legion Go Control Center from the Start menu or desktop. Driver management, eGPU tools and automatic power profiles are available from the dashboard. Automatic Power Mode and sign-in startup are opt-in in the Power mode view.
 3. Before upgrading with Setup or uninstalling, choose **Exit & restore** from the tray if the power monitor is active, then close Control Center. Use the existing **Update & Restart** for ordinary application updates; it replaces the installed EXE in place. Windows Installed Apps may continue showing the setup package version until Setup is run again.
 4. To uninstall, use Windows **Settings > Apps > Installed apps > Legion Go Control Center > Uninstall**. The uninstaller removes the installed application, shortcuts and verified power-monitor sign-in tasks pointing to that installed EXE (not tasks pointing to a different portable copy). It does not force-close the monitor or revert the separate driver, AMD eGPU/MPO, NVIDIA Code 43 or USB4 boot workarounds. If you no longer want the display helper, use **Disable and restore** in the eGPU view *before* uninstalling. Follow the individual recovery instructions for the other workarounds; particularly, never blindly revert USB4 boot settings from a USB4-booted Windows system. Recovery data is retained. The installer and application are unsigned; keep Windows security protection enabled.
 
@@ -182,15 +143,15 @@ Credit: [nando4's community NVIDIA Error 43 fixer](https://egpu.io/nvidia-error4
 
 ## Automatic Power Mode (experimental)
 
-Open **Power mode** in the sidebar. The default **Battery / desktop** profile is Quiet, **Plugged in / desktop** is Balanced, and **Gaming** is Performance. You can choose Quiet, Balanced, Performance or **Custom** for each. Custom selects Lenovo's native Custom thermal mode only. Adjust SPL, SPPT and FPPT in Legion Space. There is no separate Eco preset or custom wattage input in this app. Lenovo may initialize its firmware defaults when entering Custom, or apply its saved values when opening the overlay; Control Center does not set, enforce, measure or guarantee a particular TDP. Actual wattage stays under Lenovo's control. Existing desktop and gaming preferences are retained; the new plugged-in desktop setting defaults to Balanced. Gaming takes precedence on both battery and AC. This uses the Lenovo firmware's preset thermal interface, not the Windows power plan. No direct TDP-setting, embedded-controller writes or fan overrides are used.
+Open **Power mode** in the sidebar. The default **Battery / desktop** profile is Quiet, **Plugged in / desktop** is Balanced, and **Gaming** is Performance. You can choose Quiet, Balanced, Performance or **Custom** for each. Custom selects Lenovo's native Custom thermal mode only. Adjust SPL, SPPT and FPPT in Legion Space. There is no separate Eco preset or custom wattage input in this app. Lenovo may initialize its firmware defaults when entering Custom, or apply its saved values when opening the overlay; Control Center does not set, enforce, measure or guarantee a particular TDP. Actual wattage stays under Lenovo's control. Gaming takes precedence on both battery and AC. This uses the Lenovo firmware's preset thermal interface, not the Windows power plan. No direct TDP-setting, embedded-controller writes or fan overrides are used.
 
 1. Leave **Automatic detection: game libraries + fullscreen** enabled. No manual game list is required. The app checks Steam libraries, Epic install manifests, Ubisoft Connect and GOG game registry entries, EA/Origin installation metadata and standard EA/Xbox game folders across local drives. The library lookup is refreshed every two minutes. For other games, it checks whether the foreground window covers its monitor without a conventional title bar (including borderless fullscreen). The first matching fullscreen poll activates the gaming preset until that process exits, including when you Alt+Tab. Common browsers, launchers, video players and desktop processes are excluded. **Add game .exe (optional)** provides an exact-path fallback for games not detected automatically. Settings and paths are stored locally for next time.
 2. Select **Enable automatic switching**. Successful activation remembers your preference for reopening the app. Close or minimize the window to keep the monitor running in the notification area (system tray). Double-click its icon to reopen Control Center. It checks every second and switches as soon as a game is detected (plus the firmware response time), and waits approximately 12 seconds after the last detected game before returning to the desktop profile for the current power source. When no game or cooldown is active, plugging in or unplugging automatically selects the relevant desktop preset on the next poll. The status shows the detected power source. If Windows reports unknown power status, the monitor uses the last known source (or the battery preset until the first known reading; Custom instead falls back to Quiet when the source has never been confirmed).
 3. **Stop & restore** stops monitoring, clears the remembered automatic-resume preference and restores the original mode if the current mode is still the mode the app applied. The tray menu includes **Stop & restore** (reopens the app) and **Exit & restore** (quits and restores), plus **Exit only (keep current mode)** (quits without restoring and remembers active monitoring for the next launch). Closing the window while monitoring no longer exits the process. A manual change from Legion Space or another app pauses monitoring rather than fighting it. If firmware switches to the exact selected preset during a detected AC change, the monitor accepts that preset without writing it again; conflicting changes still pause monitoring. If the interface is unavailable, the mode is unknown, or the firmware does not confirm the requested mode, automation stops or pauses; review the setting manually. If a manual override or firmware error pauses the monitor, the remembered resume preference is cleared; stop and enable again to resume. Custom may be the starting mode, so an explicit restore returns to the original thermal mode only, even if it is Custom. Wattage adjustments within Custom do not count as a mode override and are left to Lenovo.
 4. Optional: to start monitoring at sign-in, use the Windows setup package above (recommended). If using the portable EXE instead, close the app and copy it into a new protected subfolder of Program Files, e.g. `C:\Program Files\Legion Go Control Center\LegionGo2-Installer.exe` (approve Windows' administrative copy prompt). Launch the installed or protected portable executable, enable automatic switching, then check **Start monitoring with Windows** and review the confirmation. The app creates a visible Task Scheduler logon task for your Windows account using its required elevated interactive token; it stores no password. Startup is rejected if the executable or enclosing directories are not suitably administrator-owned and protected against non-admin modification, or contain a junction/symbolic link. Do not weaken ACLs or disable security software. The existing in-place updater can update that same executable. If startup previously pointed at another protected copy, the installed app shows an unchecked migration option. Check it and confirm the old and new paths to move the verified task. The Activity log records the startup executable and Task Scheduler last result. Unchecking the option removes the scheduled task without stopping the current monitor; disable the option before moving or deleting the executable. If startup cannot initialize the device, the UI opens so you can review the failure. No separate background service is installed.
-5. Stop monitoring before installing drivers. For in-app updates, **Update & Restart** safely stops/restores monitoring after confirmation; from v1.0.14, a previously active monitor resumes when Control Center reopens if the prior mode was safely restored. Users upgrading from older builds should enable once to establish the remembered preference. Abrupt termination or Windows shutdown may leave the last selected preset active. The startup task is not removed by Exit & restore or Exit only, so the monitor will start again at the next sign-in if you leave it enabled.
+5. Stop monitoring before installing drivers. For in-app updates, **Update & Restart** safely stops/restores monitoring after confirmation; a previously active monitor resumes when Control Center reopens if the prior mode was safely restored. Abrupt termination or Windows shutdown may leave the last selected preset active. The startup task is not removed by Exit & restore or Exit only, so the monitor will start again at the next sign-in if you leave it enabled.
 
-Only detected Lenovo Legion Go 1 (83E1) and Go 2 (83N0/83N1) models are eligible for this first build. Game detection and transition logic are covered by in-memory automated tests; real-device WMI behavior, tray interaction, sign-in startup and Legion Space coexistence require user testing. The library and fullscreen detections are best-effort heuristics. Custom install paths, protected processes or unrecognized games played in a regular window may be missed; other fullscreen apps may be classified as games. Fullscreen detection uses read-only window geometry and does not inject into games or require GPU performance polling. Exact executable selection offers a manual fallback.
+Only detected Lenovo Legion Go 1 (83E1) and Go 2 (83N0/83N1) models are eligible for Automatic Power Mode. Game detection and transition logic are covered by in-memory automated tests; real-device WMI behavior, tray interaction, sign-in startup and Legion Space coexistence require user testing. The library and fullscreen detections are best-effort heuristics. Custom install paths, protected processes or unrecognized games played in a regular window may be missed; other fullscreen apps may be classified as games. Fullscreen detection uses read-only window geometry and does not inject into games or require GPU performance polling. Exact executable selection offers a manual fallback.
 
 Credits: the Lenovo GameZone WMI interface is documented by the Legion Go community, including [Handheld Companion's Legion Go 2 implementation](https://github.com/Valkirie/HandheldCompanion/blob/main/HandheldCompanion/Devices/Lenovo/LegionGoTablet2.cs) and [community WMI mode examples](https://www.reddit.com/r/LegionGo/comments/1h6hzdt/). The switching, monitoring, game detection and UI here are independently implemented.
 
@@ -206,7 +167,7 @@ The **Check updates** button allows you to repeat these checks manually. When a 
 
 Driver packages are downloaded directly from AMD and digitally verified. Application updates are verified using the SHA-256 digest provided by GitHub.
 
-From v1.0.6 onward, select **Update & Restart** and confirm the replacement. From v1.0.13, the button remains available while Automatic Power Mode runs; a confirmed, verified update stops monitoring safely before replacement. From v1.0.14, an active, safely restored monitor resumes on reopening; older versions require you to enable it once again. The app validates the downloaded release digest, file size, assembly identity and version, passes the download through the Windows Attachment Manager, then reopens the same executable path. No separate versioned executable is kept on success. A temporary previous-version backup is retained until the new app starts. If the file is in a temporary, unsupported or locked location, or Windows blocks the update, do not bypass protections; use a permanent local folder and download the official release manually if appropriate. The app does not update the GPU driver or eGPU settings as part of an app update.
+Select **Update & Restart** and confirm the replacement. The button remains available while Automatic Power Mode runs; a confirmed, verified update stops monitoring safely before replacement. An active, safely restored monitor resumes on reopening. The app validates the downloaded release digest, file size, assembly identity and version, passes the download through the Windows Attachment Manager, then reopens the same executable path. No separate versioned executable is kept on success. A temporary previous-version backup is retained until the new app starts. If the file is in a temporary, unsupported or locked location, or Windows blocks the update, do not bypass protections; use a permanent local folder and download the official release manually if appropriate. The app does not update the GPU driver or eGPU settings as part of an app update.
 
 Updates are not installed automatically without user interaction. The executable is unsigned; the GitHub digest verifies integrity against the release metadata, not an independent publisher signature.
 
